@@ -673,5 +673,10 @@
   "launcherIconLabel": "App-Symbol",
   "@launcherIconLabel": {
     "description": "Top-level menu label for choosing the launcher icon shown on the home screen. Android only."
-  }
+  },
+
+  "maintenanceTitle": "Wartungsarbeiten",
+  "maintenanceMessage": "Die App ist wegen Wartungsarbeiten vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.",
+  "maintenanceRetryIn": "Automatischer neuerlicher Versuch in {seconds} s",
+  "maintenanceRetryPaused": "Automatische Versuche sind pausiert. Tippe auf Erneut versuchen, um es zu prüfen."
 }

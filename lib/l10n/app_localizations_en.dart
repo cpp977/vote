@@ -1014,4 +1014,19 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get launcherIconLabel => 'App Icon';
+
+  @override
+  String get maintenanceTitle => 'Maintenance in progress';
+
+  @override
+  String get maintenanceMessage =>
+      'The app is temporarily unavailable while we perform maintenance. Please try again shortly.';
+
+  @override
+  String maintenanceRetryIn(int seconds) =>
+      'Retrying automatically in $seconds s';
+
+  @override
+  String get maintenanceRetryPaused =>
+      'Automatic retries are paused. Tap Retry to check again.';
 }

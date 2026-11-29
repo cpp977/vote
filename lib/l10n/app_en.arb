@@ -1342,5 +1342,27 @@
   "launcherIconLabel": "App Icon",
   "@launcherIconLabel": {
     "description": "Top-level menu label for choosing the launcher icon shown on the home screen. Android only."
+  },
+
+  "maintenanceTitle": "Maintenance in progress",
+  "@maintenanceTitle": {
+    "description": "Title of the full-screen maintenance screen shown while the backend answers 503."
+  },
+  "maintenanceMessage": "The app is temporarily unavailable while we perform maintenance. Please try again shortly.",
+  "@maintenanceMessage": {
+    "description": "Body of the full-screen maintenance screen."
+  },
+  "maintenanceRetryIn": "Retrying automatically in {seconds} s",
+  "@maintenanceRetryIn": {
+    "description": "Hint on the maintenance screen counting down to the next automatic retry; {seconds} is the remaining number of seconds.",
+    "placeholders": {
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "maintenanceRetryPaused": "Automatic retries are paused. Tap Retry to check again.",
+  "@maintenanceRetryPaused": {
+    "description": "Hint on the maintenance screen shown while automatic retries are not scheduled."
   }
 }

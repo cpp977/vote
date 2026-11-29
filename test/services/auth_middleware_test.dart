@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:vote/controllers/maintenance_controller.dart';
 import 'package:vote/services/auth_middleware.dart';
 import 'package:vote/services/auth_service.dart';
 import 'package:vote/services/token_storage.dart';
@@ -233,6 +234,36 @@ void main() {
 
         expect(response.statusCode, 401);
         // Should only make one request (no retry)
+        expect(mockClient.requests, hasLength(1));
+      });
+    });
+
+    group('503 maintenance', () {
+      late MaintenanceController maintenance;
+
+      setUp(() {
+        MaintenanceController.resetMaintenanceTracker();
+        maintenance = MaintenanceController();
+        maintenance.registerAsMaintenanceTracker();
+      });
+
+      tearDown(() {
+        maintenance.dispose();
+        MaintenanceController.resetMaintenanceTracker();
+      });
+
+      test('marks maintenance active without touching the tokens', () async {
+        await tokenStorage.setAccessToken('test-access-token');
+        await tokenStorage.setRefreshToken('test-refresh-token');
+        mockClient.statusCode = 503;
+        mockClient.responseBodyString = '{"error":"maintenance"}';
+
+        final response = await middleware.get('https://api.example.com/test');
+
+        expect(response.statusCode, 503);
+        expect(maintenance.status, MaintenanceStatus.active);
+        // A 503 must not be mistaken for an auth failure.
+        expect(await tokenStorage.hasTokens(), isTrue);
         expect(mockClient.requests, hasLength(1));
       });
     });
