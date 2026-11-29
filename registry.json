@@ -748,18 +748,28 @@
       },
       "created_at": "2026-11-29T21:45:23.628630Z",
       "build": {
-        "status": "reserved",
-        "workflow_run_id": null,
-        "artifact_name": null,
-        "sha256": null
+        "status": "uploaded",
+        "workflow_run_id": 46313830229,
+        "artifact_name": "vote-1.0.0-39",
+        "sha256": "c88c84544582e13e1f3af06d5e83a5d8e35fff73785671a71958dc928ee8c548"
       },
       "tracks": {
         "internal": {
-          "status": "pending",
-          "promoted_at": null
+          "status": "active",
+          "promoted_at": "2026-11-29T21:50:38.112528Z"
         }
       },
-      "history": []
+      "history": [
+        {
+          "action": "uploaded",
+          "track": "internal",
+          "from_track": null,
+          "to_track": null,
+          "timestamp": "2026-11-29T21:50:38.112553Z",
+          "details": null,
+          "merge_commit": null
+        }
+      ]
     },
     "40": {
       "version_name": "1.0.0",
