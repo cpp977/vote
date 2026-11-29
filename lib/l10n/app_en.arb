@@ -1364,5 +1364,22 @@
   "maintenanceRetryPaused": "Automatic retries are paused. Tap Retry to check again.",
   "@maintenanceRetryPaused": {
     "description": "Hint on the maintenance screen shown while automatic retries are not scheduled."
+  },
+  "maintenancePlannedTitle": "Maintenance planned",
+  "@maintenancePlannedTitle": {
+    "description": "Title of the banner announcing an upcoming maintenance window."
+  },
+  "maintenancePlannedPeriod": "Scheduled: {period}",
+  "@maintenancePlannedPeriod": {
+    "description": "Body of the maintenance banner; {period} is the localized date and time range of the window.",
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
+  },
+  "dismiss": "Dismiss",
+  "@dismiss": {
+    "description": "Button that hides a dismissible banner."
   }
 }

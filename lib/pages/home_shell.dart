@@ -4,6 +4,7 @@ import 'home_page.dart';
 import '../pages/my_submissions_page.dart';
 import '../pages/admin_submissions_page.dart';
 import '../pages/admin_users_page.dart';
+import '../widgets/maintenance_banner.dart';
 
 /// Hosts the top-level destinations (public questions, user submissions,
 /// admin review queue, and admin user management) behind a single
@@ -41,6 +42,17 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    // The announcement is shown above whichever destination is active, so an
+    // upcoming window is visible regardless of the tab the user is on.
+    return Column(
+      children: [
+        const MaintenanceBanner(),
+        Expanded(child: _body()),
+      ],
+    );
+  }
+
+  Widget _body() {
     if (_selectedIndex == 3) {
       return AdminUsersPage(onNavigate: _onSelect);
     }

@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import 'controllers/auth_controller.dart';
 import 'controllers/configuration_controller.dart';
 import 'controllers/maintenance_controller.dart';
+import 'controllers/maintenance_schedule_controller.dart';
 import 'pages/login_page.dart';
 import 'pages/home_shell.dart';
 import 'pages/forgot_password_page.dart';
@@ -62,6 +63,9 @@ class MyApp extends StatelessWidget {
         ),
         ChangeNotifierProvider(create: (_) => TutorialController()..load()),
         ChangeNotifierProvider(create: (_) => MaintenanceController()..start()),
+        ChangeNotifierProvider(
+          create: (_) => MaintenanceScheduleController()..start(),
+        ),
       ],
       child: Consumer<ConfigurationController>(
         builder: (context, config, _) {

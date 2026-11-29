@@ -1023,10 +1023,22 @@ class AppLocalizationsEn extends AppLocalizations {
       'The app is temporarily unavailable while we perform maintenance. Please try again shortly.';
 
   @override
-  String maintenanceRetryIn(int seconds) =>
-      'Retrying automatically in $seconds s';
+  String maintenanceRetryIn(int seconds) {
+    return 'Retrying automatically in $seconds s';
+  }
 
   @override
   String get maintenanceRetryPaused =>
       'Automatic retries are paused. Tap Retry to check again.';
+
+  @override
+  String get maintenancePlannedTitle => 'Maintenance planned';
+
+  @override
+  String maintenancePlannedPeriod(String period) {
+    return 'Scheduled: $period';
+  }
+
+  @override
+  String get dismiss => 'Dismiss';
 }

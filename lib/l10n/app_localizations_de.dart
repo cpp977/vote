@@ -1039,10 +1039,22 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die App ist wegen Wartungsarbeiten vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.';
 
   @override
-  String maintenanceRetryIn(int seconds) =>
-      'Automatischer neuerlicher Versuch in $seconds s';
+  String maintenanceRetryIn(int seconds) {
+    return 'Automatischer neuerlicher Versuch in $seconds s';
+  }
 
   @override
   String get maintenanceRetryPaused =>
       'Automatische Versuche sind pausiert. Tippe auf Erneut versuchen, um es zu prüfen.';
+
+  @override
+  String get maintenancePlannedTitle => 'Wartungsarbeiten geplant';
+
+  @override
+  String maintenancePlannedPeriod(String period) {
+    return 'Geplant: $period';
+  }
+
+  @override
+  String get dismiss => 'Ausblenden';
 }

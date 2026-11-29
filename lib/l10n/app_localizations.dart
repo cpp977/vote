@@ -1928,7 +1928,7 @@ abstract class AppLocalizations {
   /// **'The app is temporarily unavailable while we perform maintenance. Please try again shortly.'**
   String get maintenanceMessage;
 
-  /// Hint on the maintenance screen counting down to the next automatic retry.
+  /// Hint on the maintenance screen counting down to the next automatic retry; {seconds} is the remaining number of seconds.
   ///
   /// In en, this message translates to:
   /// **'Retrying automatically in {seconds} s'**
@@ -1939,6 +1939,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Automatic retries are paused. Tap Retry to check again.'**
   String get maintenanceRetryPaused;
+
+  /// Title of the banner announcing an upcoming maintenance window.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance planned'**
+  String get maintenancePlannedTitle;
+
+  /// Body of the maintenance banner; {period} is the localized date and time range of the window.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled: {period}'**
+  String maintenancePlannedPeriod(String period);
+
+  /// Button that hides a dismissible banner.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
 }
 
 class _AppLocalizationsDelegate
