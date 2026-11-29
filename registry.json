@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_name": "com.dev.vote",
-  "last_allocated_version_code": 39,
+  "last_allocated_version_code": 40,
   "builds": {
     "20": {
       "version_name": "1.0.0",
@@ -747,6 +747,28 @@
         "commit": "f2b636b474dd29a82e919746efedd1dc444b5cfb"
       },
       "created_at": "2026-11-29T21:45:23.628630Z",
+      "build": {
+        "status": "reserved",
+        "workflow_run_id": null,
+        "artifact_name": null,
+        "sha256": null
+      },
+      "tracks": {
+        "internal": {
+          "status": "pending",
+          "promoted_at": null
+        }
+      },
+      "history": []
+    },
+    "40": {
+      "version_name": "1.0.0",
+      "version_code": 40,
+      "source": {
+        "branch": "feat/announce-upcoming-maintenance-windows",
+        "commit": "55d650de8d46365a035184bace18b8e862b47bc3"
+      },
+      "created_at": "2026-11-29T21:45:51.514465Z",
       "build": {
         "status": "reserved",
         "workflow_run_id": null,
