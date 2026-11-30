@@ -223,6 +223,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                     ),
                     const SizedBox(height: 16),
                     DropdownButtonFormField<String>(
+                      isExpanded: true,
                       initialValue: _gender,
                       decoration: InputDecoration(
                         labelText: l10n.genderLabel,
@@ -253,6 +254,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                     // Nationality field
                     _countries.isEmpty
                         ? DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: _nationality,
                             decoration: InputDecoration(
                               labelText: l10n.nationalityLabel,
@@ -266,6 +268,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                             hint: Text(l10n.loadingLabel),
                           )
                         : DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: _nationality,
                             decoration: InputDecoration(
                               labelText: l10n.nationalityLabel,
@@ -294,6 +297,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                     // Region field
                     filteredRegions.isEmpty
                         ? DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: _region,
                             decoration: InputDecoration(
                               labelText: l10n.regionLabel,
@@ -309,6 +313,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                                 : Text(l10n.noRegionsAvailable),
                           )
                         : DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: _region,
                             decoration: InputDecoration(
                               labelText: l10n.regionLabel,

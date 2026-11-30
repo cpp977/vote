@@ -1928,7 +1928,7 @@ abstract class AppLocalizations {
   /// **'The app is temporarily unavailable while we perform maintenance. Please try again shortly.'**
   String get maintenanceMessage;
 
-  /// Hint on the maintenance screen counting down to the next automatic retry.
+  /// Hint on the maintenance screen counting down to the next automatic retry; {seconds} is the remaining number of seconds.
   ///
   /// In en, this message translates to:
   /// **'Retrying automatically in {seconds} s'**
@@ -1939,6 +1939,150 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Automatic retries are paused. Tap Retry to check again.'**
   String get maintenanceRetryPaused;
+
+  /// Title of the banner announcing an upcoming maintenance window.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance planned'**
+  String get maintenancePlannedTitle;
+
+  /// Body of the maintenance banner; {period} is the localized date and time range of the window.
+  ///
+  /// In en, this message translates to:
+  /// **'Scheduled: {period}'**
+  String maintenancePlannedPeriod(String period);
+
+  /// Button that hides a dismissible banner.
+  ///
+  /// In en, this message translates to:
+  /// **'Dismiss'**
+  String get dismiss;
+
+  /// Title of the administrator page that manages announced maintenance windows, and label of its entry in the navigation drawer.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance windows'**
+  String get adminMaintenance;
+
+  /// Placeholder on the administrator maintenance page when the list is empty.
+  ///
+  /// In en, this message translates to:
+  /// **'No maintenance windows are planned.'**
+  String get adminMaintenanceEmpty;
+
+  /// Error shown on the administrator maintenance page when the list cannot be loaded.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to load the maintenance windows'**
+  String get adminMaintenanceLoadFailed;
+
+  /// Tooltip of the toggle that adds already elapsed windows to the administrator maintenance list.
+  ///
+  /// In en, this message translates to:
+  /// **'Show past windows'**
+  String get adminMaintenanceShowPast;
+
+  /// Tooltip of the toggle that hides already elapsed windows on the administrator maintenance list.
+  ///
+  /// In en, this message translates to:
+  /// **'Hide past windows'**
+  String get adminMaintenanceHidePast;
+
+  /// Tooltip of the button that announces a new maintenance window, and title of the dialog that collects it.
+  ///
+  /// In en, this message translates to:
+  /// **'Plan maintenance'**
+  String get adminMaintenanceNew;
+
+  /// Title of the dialog that corrects the period of an announced maintenance window.
+  ///
+  /// In en, this message translates to:
+  /// **'Edit window'**
+  String get adminMaintenanceEditTitle;
+
+  /// Label of the start date and time of a maintenance window in the editor dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Starts'**
+  String get adminMaintenanceStarts;
+
+  /// Label of the end date and time of a maintenance window in the editor dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Ends'**
+  String get adminMaintenanceEnds;
+
+  /// Validation message in the maintenance window editor when the entered period is inverted.
+  ///
+  /// In en, this message translates to:
+  /// **'The end has to be after the start.'**
+  String get adminMaintenanceInvalidPeriod;
+
+  /// Button that withdraws an announced maintenance window, and the confirmation button of that dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel window'**
+  String get adminMaintenanceCancelWindow;
+
+  /// Title of the dialog confirming that an announced maintenance window is withdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Cancel this window?'**
+  String get adminMaintenanceCancelTitle;
+
+  /// Body of the dialog confirming that an announced maintenance window is withdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'The window is withdrawn and is no longer announced to users.'**
+  String get adminMaintenanceCancelConfirm;
+
+  /// Confirmation shown after a maintenance window was created or corrected.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance window saved'**
+  String get adminMaintenanceSaved;
+
+  /// Error shown when a maintenance window could not be created or corrected.
+  ///
+  /// In en, this message translates to:
+  /// **'The maintenance window could not be saved'**
+  String get adminMaintenanceSaveFailed;
+
+  /// Confirmation shown after a maintenance window was withdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance window cancelled'**
+  String get adminMaintenanceCancelled;
+
+  /// Error shown when a maintenance window could not be withdrawn.
+  ///
+  /// In en, this message translates to:
+  /// **'The maintenance window could not be cancelled'**
+  String get adminMaintenanceCancelFailed;
+
+  /// Status of a maintenance window that has not opened yet.
+  ///
+  /// In en, this message translates to:
+  /// **'Upcoming'**
+  String get maintenanceWindowUpcoming;
+
+  /// Status of a maintenance window that is open right now.
+  ///
+  /// In en, this message translates to:
+  /// **'In progress'**
+  String get maintenanceWindowRunning;
+
+  /// Status of a maintenance window that is over.
+  ///
+  /// In en, this message translates to:
+  /// **'Past'**
+  String get maintenanceWindowPast;
+
+  /// Label of the period of a maintenance window; {period} is the localized date and time range.
+  ///
+  /// In en, this message translates to:
+  /// **'Period: {period}'**
+  String maintenanceWindowPeriod(String period);
 }
 
 class _AppLocalizationsDelegate

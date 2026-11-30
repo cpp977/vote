@@ -93,6 +93,17 @@ class AppDrawer extends StatelessWidget {
                 }
               },
             ),
+            ListTile(
+              leading: const Icon(Icons.event_busy_outlined),
+              title: Text(l10n.adminMaintenance),
+              selected: selectedRoute == 'maintenance',
+              onTap: () {
+                Navigator.pop(context);
+                if (selectedRoute != 'maintenance') {
+                  onSelect(context, 'maintenance');
+                }
+              },
+            ),
           ],
         ],
       ),

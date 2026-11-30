@@ -669,14 +669,36 @@
   "@showTutorialDescription": {
     "description": "Subtitle for the 'Show Introduction' menu item."
   },
-
   "launcherIconLabel": "App-Symbol",
   "@launcherIconLabel": {
     "description": "Top-level menu label for choosing the launcher icon shown on the home screen. Android only."
   },
-
   "maintenanceTitle": "Wartungsarbeiten",
   "maintenanceMessage": "Die App ist wegen Wartungsarbeiten vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.",
   "maintenanceRetryIn": "Automatischer neuerlicher Versuch in {seconds} s",
-  "maintenanceRetryPaused": "Automatische Versuche sind pausiert. Tippe auf Erneut versuchen, um es zu prüfen."
+  "maintenanceRetryPaused": "Automatische Versuche sind pausiert. Tippe auf Erneut versuchen, um es zu prüfen.",
+  "maintenancePlannedTitle": "Wartungsarbeiten geplant",
+  "maintenancePlannedPeriod": "Geplant: {period}",
+  "dismiss": "Ausblenden",
+  "adminMaintenance": "Wartungszeitfenster",
+  "adminMaintenanceEmpty": "Es sind keine Wartungszeitfenster geplant.",
+  "adminMaintenanceLoadFailed": "Die Wartungszeitfenster konnten nicht geladen werden",
+  "adminMaintenanceShowPast": "Vergangene anzeigen",
+  "adminMaintenanceHidePast": "Vergangene ausblenden",
+  "adminMaintenanceNew": "Wartungsarbeiten planen",
+  "adminMaintenanceEditTitle": "Zeitfenster bearbeiten",
+  "adminMaintenanceStarts": "Beginn",
+  "adminMaintenanceEnds": "Ende",
+  "adminMaintenanceInvalidPeriod": "Das Ende muss nach dem Beginn liegen.",
+  "adminMaintenanceCancelWindow": "Zeitfenster absagen",
+  "adminMaintenanceCancelTitle": "Dieses Zeitfenster absagen?",
+  "adminMaintenanceCancelConfirm": "Das Zeitfenster wird zurückgezogen und den Nutzern nicht mehr angekündigt.",
+  "adminMaintenanceSaved": "Wartungszeitfenster gespeichert",
+  "adminMaintenanceSaveFailed": "Das Wartungszeitfenster konnte nicht gespeichert werden",
+  "adminMaintenanceCancelled": "Wartungszeitfenster abgesagt",
+  "adminMaintenanceCancelFailed": "Das Wartungszeitfenster konnte nicht abgesagt werden",
+  "maintenanceWindowUpcoming": "Geplant",
+  "maintenanceWindowRunning": "Läuft",
+  "maintenanceWindowPast": "Vergangen",
+  "maintenanceWindowPeriod": "Zeitraum: {period}"
 }
