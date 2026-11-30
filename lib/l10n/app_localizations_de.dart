@@ -1030,4 +1030,19 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get launcherIconLabel => 'App-Symbol';
+
+  @override
+  String get maintenanceTitle => 'Wartungsarbeiten';
+
+  @override
+  String get maintenanceMessage =>
+      'Die App ist wegen Wartungsarbeiten vorübergehend nicht verfügbar. Bitte versuche es in Kürze erneut.';
+
+  @override
+  String maintenanceRetryIn(int seconds) =>
+      'Automatischer neuerlicher Versuch in $seconds s';
+
+  @override
+  String get maintenanceRetryPaused =>
+      'Automatische Versuche sind pausiert. Tippe auf Erneut versuchen, um es zu prüfen.';
 }

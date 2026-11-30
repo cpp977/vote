@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:http/http.dart' as http;
 import '../controllers/configuration_controller.dart';
+import '../controllers/maintenance_controller.dart';
 import '../models/auth_models.dart';
 import 'auth_service.dart';
 import 'token_storage.dart';
@@ -148,6 +149,14 @@ class AuthMiddleware {
         break;
       default:
         throw UnsupportedError('HTTP method $method not supported');
+    }
+
+    // Maintenance window: the reverse proxy answers 503 for every endpoint.
+    // Report it so the maintenance gate takes over, and leave the token and
+    // retry logic untouched - a 503 says nothing about the credentials.
+    if (response.statusCode == MaintenanceController.serviceUnavailableStatus) {
+      MaintenanceController.notifyServiceUnavailable();
+      return response;
     }
 
     // Handle account locked (423) immediately: clear stored tokens and navigate to the account-locked page.

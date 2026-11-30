@@ -1915,6 +1915,30 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'App Icon'**
   String get launcherIconLabel;
+
+  /// Title of the full-screen maintenance screen shown while the backend answers 503.
+  ///
+  /// In en, this message translates to:
+  /// **'Maintenance in progress'**
+  String get maintenanceTitle;
+
+  /// Body of the full-screen maintenance screen.
+  ///
+  /// In en, this message translates to:
+  /// **'The app is temporarily unavailable while we perform maintenance. Please try again shortly.'**
+  String get maintenanceMessage;
+
+  /// Hint on the maintenance screen counting down to the next automatic retry.
+  ///
+  /// In en, this message translates to:
+  /// **'Retrying automatically in {seconds} s'**
+  String maintenanceRetryIn(int seconds);
+
+  /// Hint on the maintenance screen shown while automatic retries are not scheduled.
+  ///
+  /// In en, this message translates to:
+  /// **'Automatic retries are paused. Tap Retry to check again.'**
+  String get maintenanceRetryPaused;
 }
 
 class _AppLocalizationsDelegate

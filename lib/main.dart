@@ -10,10 +10,12 @@ import 'package:provider/provider.dart';
 
 import 'controllers/auth_controller.dart';
 import 'controllers/configuration_controller.dart';
+import 'controllers/maintenance_controller.dart';
 import 'pages/login_page.dart';
 import 'pages/home_shell.dart';
 import 'pages/forgot_password_page.dart';
 import 'pages/reset_password_page.dart';
+import 'pages/maintenance_screen.dart';
 import 'l10n/app_localizations.dart';
 import 'services/navigation_service.dart';
 import 'services/deep_link_service.dart';
@@ -59,6 +61,7 @@ class MyApp extends StatelessWidget {
             ..loadSavedConfiguration(),
         ),
         ChangeNotifierProvider(create: (_) => TutorialController()..load()),
+        ChangeNotifierProvider(create: (_) => MaintenanceController()..start()),
       ],
       child: Consumer<ConfigurationController>(
         builder: (context, config, _) {
@@ -99,7 +102,9 @@ class MyApp extends StatelessWidget {
               darkTheme: darkTheme,
               themeMode: config.themeMode,
               locale: config.locale,
-              home: const TutorialGate(),
+              // The maintenance gate sits above the Navigator so it covers
+              // every route, including the named ones.
+              home: const MaintenanceGate(),
               routes: {
                 '/login': (context) => const LoginPage(),
                 '/forgot-password': (context) => const ForgotPasswordPage(),
@@ -115,6 +120,29 @@ class MyApp extends StatelessWidget {
           );
         },
       ),
+    );
+  }
+}
+
+/// Blocks the whole app while the backend is in a maintenance window.
+///
+/// While [MaintenanceController] reports an active window (or has not yet
+/// determined the state) the [MaintenanceScreen] is shown instead of
+/// [TutorialGate]; as soon as the controller reports the window is over the
+/// regular app is rendered. Because this sits above the [MaterialApp]'s
+/// navigator it covers every route.
+class MaintenanceGate extends StatelessWidget {
+  const MaintenanceGate({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer<MaintenanceController>(
+      builder: (context, maintenance, _) {
+        if (maintenance.isActive) {
+          return const MaintenanceScreen();
+        }
+        return const TutorialGate();
+      },
     );
   }
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:flutter/foundation.dart' hide Category;
 import '../config/api_config.dart';
+import '../controllers/maintenance_controller.dart';
 import '../models/auth_models.dart';
 import '../models/category_models.dart';
 
@@ -148,6 +149,7 @@ class AuthService {
     );
 
     if (response.statusCode != 200 && response.statusCode != 204) {
+      _reportMaintenance(response);
       final body = response.body;
       if (body.isEmpty) {
         throw ApiException(
@@ -321,6 +323,7 @@ class AuthService {
     );
 
     if (response.statusCode != 200 && response.statusCode != 204) {
+      _reportMaintenance(response);
       final body = response.body;
       if (body.isEmpty) {
         throw ApiException(
@@ -334,12 +337,23 @@ class AuthService {
     }
   }
 
+  /// Reports a maintenance window to the global [MaintenanceController].
+  ///
+  /// The reverse proxy answers `503` for every endpoint while maintenance is
+  /// active, so this is the signal that makes the maintenance gate appear.
+  void _reportMaintenance(http.Response response) {
+    if (response.statusCode == MaintenanceController.serviceUnavailableStatus) {
+      MaintenanceController.notifyServiceUnavailable();
+    }
+  }
+
   /// Parses an API error into an [ApiException].
   ///
   /// When the body is empty/unparsable the [ApiException.code] is set to
   /// `requestFailed` so the UI can localize it with the HTTP status code.
   /// Otherwise the raw server message is preserved (code `null`).
   ApiException _parseError(http.Response response) {
+    _reportMaintenance(response);
     final body = response.body;
     if (body.isEmpty) {
       return ApiException(
