@@ -757,6 +757,10 @@
         "internal": {
           "status": "active",
           "promoted_at": "2026-11-29T21:50:38.112528Z"
+        },
+        "alpha": {
+          "status": "pending",
+          "promoted_at": null
         }
       },
       "history": [
@@ -766,6 +770,15 @@
           "from_track": null,
           "to_track": null,
           "timestamp": "2026-11-29T21:50:38.112553Z",
+          "details": null,
+          "merge_commit": null
+        },
+        {
+          "action": "promotion_requested",
+          "track": null,
+          "from_track": "internal",
+          "to_track": "alpha",
+          "timestamp": "2026-11-30T12:38:04.625160Z",
           "details": null,
           "merge_commit": null
         }
