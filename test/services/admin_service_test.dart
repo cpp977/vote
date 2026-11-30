@@ -713,6 +713,244 @@ void main() {
       expect(submission.submissionStatus, 'rejected');
     });
   });
+
+  group('AdminService.getMaintenanceWindows', () {
+    test('lists the upcoming windows and parses them', () async {
+      final middleware = _CapturingAuthMiddleware(
+        responseBody: <dynamic>[jsonDecode(_windowJson(id: 4))],
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      final windows = await service.getMaintenanceWindows();
+
+      final request = middleware.requests.single;
+      expect(request.method, 'GET');
+      expect(request.url, endsWith('/admin/maintenance'));
+      expect(Uri.parse(request.url).queryParameters, isEmpty);
+      expect(windows.single.id, 4);
+      expect(windows.single.startsAt, DateTime.parse('2999-01-01T10:00:00Z'));
+      expect(windows.single.endsAt, DateTime.parse('2999-01-01T10:30:00Z'));
+    });
+
+    test('asks for the history when include_past is set', () async {
+      final middleware = _CapturingAuthMiddleware(
+        responseBody: const <dynamic>[],
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await service.getMaintenanceWindows(includePast: true);
+
+      expect(
+        Uri.parse(middleware.requests.single.url).queryParameters,
+        <String, String>{'include_past': 'true'},
+      );
+    });
+
+    test(
+      'drops malformed entries instead of failing the whole answer',
+      () async {
+        final middleware = _CapturingAuthMiddleware(
+          responseBody: <dynamic>[
+            jsonDecode(_windowJson(id: 1)),
+            <String, dynamic>{'id': 2},
+          ],
+        );
+        final service = AdminService(authMiddleware: middleware);
+
+        final windows = await service.getMaintenanceWindows();
+
+        expect(windows.map((w) => w.id), <int>[1]);
+      },
+    );
+
+    test('reports an unauthorized answer as 401', () async {
+      final middleware = _CapturingAuthMiddleware(statusCode: 403);
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.getMaintenanceWindows(),
+        throwsA(
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 401),
+        ),
+      );
+    });
+
+    test('surfaces the backend error message', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 500,
+        responseBody: <String, dynamic>{'error': 'boom'},
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.getMaintenanceWindows(),
+        throwsA(
+          isA<AdminException>()
+              .having((e) => e.message, 'message', 'boom')
+              .having((e) => e.statusCode, 'statusCode', 500),
+        ),
+      );
+    });
+  });
+
+  group('AdminService.createMaintenanceWindow', () {
+    test('posts the period as RFC 3339 in UTC', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 201,
+        responseBody: jsonDecode(_windowJson(id: 6)),
+      );
+      final service = AdminService(authMiddleware: middleware);
+      // A local timestamp, so the conversion to UTC is actually exercised.
+      final DateTime startsAt = DateTime(2026, 3, 3, 10);
+      final DateTime endsAt = DateTime(2026, 3, 3, 10, 30);
+
+      final window = await service.createMaintenanceWindow(
+        startsAt: startsAt,
+        endsAt: endsAt,
+      );
+
+      final request = middleware.requests.single;
+      expect(request.method, 'POST');
+      expect(request.url, endsWith('/admin/maintenance'));
+      final Map<String, dynamic> body = request.jsonBody;
+      expect(body['starts_at'], endsWith('Z'));
+      expect(
+        DateTime.parse(body['starts_at'] as String).microsecondsSinceEpoch,
+        startsAt.microsecondsSinceEpoch,
+      );
+      expect(
+        DateTime.parse(body['ends_at'] as String).microsecondsSinceEpoch,
+        endsAt.microsecondsSinceEpoch,
+      );
+      expect(window.id, 6);
+    });
+
+    test('surfaces the overlap the backend rejects with 409', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 409,
+        responseBody: <String, dynamic>{
+          'error': 'an active maintenance window already covers this period',
+        },
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.createMaintenanceWindow(
+          startsAt: DateTime.utc(2026, 3, 3, 10),
+          endsAt: DateTime.utc(2026, 3, 3, 11),
+        ),
+        throwsA(
+          isA<AdminException>()
+              .having(
+                (e) => e.message,
+                'message',
+                'an active maintenance window already covers this period',
+              )
+              .having((e) => e.statusCode, 'statusCode', 409),
+        ),
+      );
+    });
+
+    test('surfaces an inverted period the backend rejects with 400', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 400,
+        responseBody: <String, dynamic>{
+          'error': 'ends_at must be after starts_at',
+        },
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.createMaintenanceWindow(
+          startsAt: DateTime.utc(2026, 3, 3, 11),
+          endsAt: DateTime.utc(2026, 3, 3, 10),
+        ),
+        throwsA(
+          isA<AdminException>()
+              .having(
+                (e) => e.message,
+                'message',
+                'ends_at must be after starts_at',
+              )
+              .having((e) => e.statusCode, 'statusCode', 400),
+        ),
+      );
+    });
+  });
+
+  group('AdminService.updateMaintenanceWindow', () {
+    test('patches the window with the corrected period', () async {
+      final middleware = _CapturingAuthMiddleware(
+        responseBody: jsonDecode(_windowJson(id: 4)),
+      );
+      final service = AdminService(authMiddleware: middleware);
+      final DateTime startsAt = DateTime.utc(2026, 3, 3, 12);
+
+      final window = await service.updateMaintenanceWindow(
+        4,
+        startsAt: startsAt,
+        endsAt: startsAt.add(const Duration(minutes: 45)),
+      );
+
+      final request = middleware.requests.single;
+      expect(request.method, 'PATCH');
+      expect(request.url, endsWith('/admin/maintenance/4'));
+      expect(request.jsonBody['starts_at'], '2026-03-03T12:00:00.000Z');
+      expect(request.jsonBody['ends_at'], '2026-03-03T12:45:00.000Z');
+      expect(window.id, 4);
+    });
+
+    test('reports a window that does not exist as 404', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 404,
+        responseBody: <String, dynamic>{
+          'error': 'Maintenance window not found',
+        },
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.updateMaintenanceWindow(
+          99,
+          startsAt: DateTime.utc(2026, 3, 3, 12),
+          endsAt: DateTime.utc(2026, 3, 3, 13),
+        ),
+        throwsA(
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 404),
+        ),
+      );
+    });
+  });
+
+  group('AdminService.cancelMaintenanceWindow', () {
+    test('deletes the window', () async {
+      final middleware = _CapturingAuthMiddleware(statusCode: 204);
+      final service = AdminService(authMiddleware: middleware);
+
+      await service.cancelMaintenanceWindow(4);
+
+      final request = middleware.requests.single;
+      expect(request.method, 'DELETE');
+      expect(request.url, endsWith('/admin/maintenance/4'));
+    });
+
+    test('reports an already cancelled window as 404', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 404,
+        responseBody: <String, dynamic>{
+          'error': 'Maintenance window not found',
+        },
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.cancelMaintenanceWindow(4),
+        throwsA(
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 404),
+        ),
+      );
+    });
+  });
 }
 
 const _testAnswerSubmission = <String, dynamic>{
@@ -753,3 +991,12 @@ const _rejectedAnswerSubmission = <String, dynamic>{
   'reviewed_by': 'admin-uuid',
   'reviewed_at': '2026-08-24T11:00:00Z',
 };
+
+/// One maintenance window as the admin endpoint renders it.
+String _windowJson({int id = 4}) => jsonEncode({
+  'id': id,
+  'starts_at': '2999-01-01T10:00:00Z',
+  'ends_at': '2999-01-01T10:30:00Z',
+  'created_at': '2999-01-01T09:00:00Z',
+  'updated_at': '2999-01-01T09:00:00Z',
+});

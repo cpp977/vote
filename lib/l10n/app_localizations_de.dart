@@ -1057,4 +1057,75 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get dismiss => 'Ausblenden';
+
+  @override
+  String get adminMaintenance => 'Wartungszeitfenster';
+
+  @override
+  String get adminMaintenanceEmpty =>
+      'Es sind keine Wartungszeitfenster geplant.';
+
+  @override
+  String get adminMaintenanceLoadFailed =>
+      'Die Wartungszeitfenster konnten nicht geladen werden';
+
+  @override
+  String get adminMaintenanceShowPast => 'Vergangene anzeigen';
+
+  @override
+  String get adminMaintenanceHidePast => 'Vergangene ausblenden';
+
+  @override
+  String get adminMaintenanceNew => 'Wartungsarbeiten planen';
+
+  @override
+  String get adminMaintenanceEditTitle => 'Zeitfenster bearbeiten';
+
+  @override
+  String get adminMaintenanceStarts => 'Beginn';
+
+  @override
+  String get adminMaintenanceEnds => 'Ende';
+
+  @override
+  String get adminMaintenanceInvalidPeriod =>
+      'Das Ende muss nach dem Beginn liegen.';
+
+  @override
+  String get adminMaintenanceCancelWindow => 'Zeitfenster absagen';
+
+  @override
+  String get adminMaintenanceCancelTitle => 'Dieses Zeitfenster absagen?';
+
+  @override
+  String get adminMaintenanceCancelConfirm =>
+      'Das Zeitfenster wird zurückgezogen und den Nutzern nicht mehr angekündigt.';
+
+  @override
+  String get adminMaintenanceSaved => 'Wartungszeitfenster gespeichert';
+
+  @override
+  String get adminMaintenanceSaveFailed =>
+      'Das Wartungszeitfenster konnte nicht gespeichert werden';
+
+  @override
+  String get adminMaintenanceCancelled => 'Wartungszeitfenster abgesagt';
+
+  @override
+  String get adminMaintenanceCancelFailed =>
+      'Das Wartungszeitfenster konnte nicht abgesagt werden';
+
+  @override
+  String get maintenanceWindowUpcoming => 'Geplant';
+
+  @override
+  String get maintenanceWindowRunning => 'Läuft';
+
+  @override
+  String get maintenanceWindowPast => 'Vergangen';
+
+  @override
+  String maintenanceWindowPeriod(String period) {
+    return 'Zeitraum: $period';
+  }
 }

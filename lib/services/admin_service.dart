@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 import 'package:vote/config/api_config.dart';
 import 'package:vote/models/auth_models.dart';
+import 'package:vote/models/maintenance_window.dart';
 import 'package:vote/models/special_category.dart';
 import 'package:vote/models/submission_models.dart';
 import 'package:vote/services/auth_middleware.dart';
@@ -38,6 +39,14 @@ class AdminException implements Exception {
 ///    `GET /admin/users/{id}`.
 ///  - [activateUser] reactivates a user via `POST /admin/users/{id}/active`.
 ///  - [deactivateUser] deactivates a user via `POST /admin/users/{id}/inactive`.
+///  - [getMaintenanceWindows] lists the announced maintenance windows via
+///    `GET /admin/maintenance`.
+///  - [createMaintenanceWindow] announces a window via
+///    `POST /admin/maintenance`.
+///  - [updateMaintenanceWindow] corrects the period of a window via
+///    `PATCH /admin/maintenance/{id}`.
+///  - [cancelMaintenanceWindow] withdraws a window via
+///    `DELETE /admin/maintenance/{id}` (soft cancel).
 ///
 /// Requests go through [AuthMiddleware] so expired access tokens are refreshed
 /// transparently and retried.
@@ -264,6 +273,130 @@ class AdminService {
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
+  }
+
+  /// Lists the announced maintenance windows via `GET /admin/maintenance`.
+  ///
+  /// Only upcoming and current windows are returned unless [includePast] is
+  /// `true`, which adds the history of already elapsed windows. Cancelled
+  /// windows are never part of the answer.
+  ///
+  /// Returns an empty list when nothing is announced. Throws [AdminException]
+  /// on failure (including `401`/`403`).
+  Future<List<MaintenanceWindow>> getMaintenanceWindows({
+    bool includePast = false,
+  }) async {
+    final Uri uri = Uri.parse('${ApiConfig.baseUrl}/admin/maintenance').replace(
+      queryParameters: includePast
+          ? <String, String>{'include_past': 'true'}
+          : null,
+    );
+    final response = await _authMiddleware.get(uri.toString());
+    if (response.statusCode == 200) {
+      return MaintenanceWindow.listFromJson(
+        response.body.isEmpty ? null : jsonDecode(response.body),
+      );
+    } else if (response.statusCode == 401 || response.statusCode == 403) {
+      throw const AdminException('Unauthorized', 401);
+    } else {
+      throw AdminException(_parseError(response), response.statusCode);
+    }
+  }
+
+  /// Announces a maintenance window covering [startsAt] to [endsAt] via
+  /// `POST /admin/maintenance`.
+  ///
+  /// Both instants are sent as RFC 3339 in UTC, which is what the backend
+  /// casts to `timestamptz`; the caller's local time zone is therefore
+  /// irrelevant. The period must not overlap another active window: a `409`
+  /// carries the backend's explanation, as does a `400` for a period whose
+  /// end is not after its start.
+  ///
+  /// Returns the created [MaintenanceWindow]. Throws [AdminException] on
+  /// failure (including `400`/`401`/`403`/`409`).
+  Future<MaintenanceWindow> createMaintenanceWindow({
+    required DateTime startsAt,
+    required DateTime endsAt,
+  }) async {
+    final response = await _authMiddleware.post(
+      '${ApiConfig.baseUrl}/admin/maintenance',
+      body: _windowBody(startsAt: startsAt, endsAt: endsAt),
+    );
+    return _parseWindow(response);
+  }
+
+  /// Corrects the period of the window with the given [id] via
+  /// `PATCH /admin/maintenance/{id}`.
+  ///
+  /// [startsAt] and [endsAt] replace the announced period as a whole, exactly
+  /// like [createMaintenanceWindow] they are sent as RFC 3339 in UTC.
+  ///
+  /// Returns the updated [MaintenanceWindow]. Throws [AdminException] on
+  /// failure (including `400`/`401`/`403`/`404`).
+  Future<MaintenanceWindow> updateMaintenanceWindow(
+    int id, {
+    required DateTime startsAt,
+    required DateTime endsAt,
+  }) async {
+    final response = await _authMiddleware.patch(
+      '${ApiConfig.baseUrl}/admin/maintenance/$id',
+      body: _windowBody(startsAt: startsAt, endsAt: endsAt),
+    );
+    return _parseWindow(response);
+  }
+
+  /// Withdraws the window with the given [id] via
+  /// `DELETE /admin/maintenance/{id}`.
+  ///
+  /// The backend cancels softly, so the window disappears from every list and
+  /// from the announcement while the row itself is kept.
+  ///
+  /// Throws [AdminException] on failure (including `401`/`403`/`404`).
+  Future<void> cancelMaintenanceWindow(int id) async {
+    final response = await _authMiddleware.delete(
+      '${ApiConfig.baseUrl}/admin/maintenance/$id',
+    );
+    if (response.statusCode == 200 || response.statusCode == 204) {
+      return;
+    } else if (response.statusCode == 401 || response.statusCode == 403) {
+      throw const AdminException('Unauthorized', 401);
+    } else {
+      throw AdminException(_parseError(response), response.statusCode);
+    }
+  }
+
+  /// Body of a create or update request: the period as RFC 3339 in UTC, which
+  /// is what the backend casts to `timestamptz`.
+  String _windowBody({required DateTime startsAt, required DateTime endsAt}) {
+    return jsonEncode({
+      'starts_at': startsAt.toUtc().toIso8601String(),
+      'ends_at': endsAt.toUtc().toIso8601String(),
+    });
+  }
+
+  /// Parses the answer of a create or update request.
+  ///
+  /// A `400` (inverted period) and a `409` (overlapping window) both carry the
+  /// precise reason, which is what the administrator has to act on.
+  MaintenanceWindow _parseWindow(http.Response response) {
+    if (response.statusCode == 401 || response.statusCode == 403) {
+      throw const AdminException('Unauthorized', 401);
+    }
+    if (response.statusCode != 200 && response.statusCode != 201) {
+      throw AdminException(_parseError(response), response.statusCode);
+    }
+    final MaintenanceWindow? window = MaintenanceWindow.fromJson(
+      response.body.isEmpty ? null : jsonDecode(response.body),
+    );
+    if (window == null) {
+      // The status was a success, so the body has to describe the window the
+      // caller now has to re-read from the list.
+      throw AdminException(
+        'The server did not return the maintenance window',
+        response.statusCode,
+      );
+    }
+    return window;
   }
 
   /// Helper that sends a POST to [url] and parses the response as a [User].

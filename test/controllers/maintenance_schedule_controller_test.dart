@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:vote/controllers/maintenance_schedule_controller.dart';
+import 'package:vote/models/maintenance_window.dart';
 
 /// A window that has not opened yet, so the banner is due to show.
 String _upcomingJson({int id = 7}) => jsonEncode({

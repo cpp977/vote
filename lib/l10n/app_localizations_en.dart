@@ -1041,4 +1041,74 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get dismiss => 'Dismiss';
+
+  @override
+  String get adminMaintenance => 'Maintenance windows';
+
+  @override
+  String get adminMaintenanceEmpty => 'No maintenance windows are planned.';
+
+  @override
+  String get adminMaintenanceLoadFailed =>
+      'Failed to load the maintenance windows';
+
+  @override
+  String get adminMaintenanceShowPast => 'Show past windows';
+
+  @override
+  String get adminMaintenanceHidePast => 'Hide past windows';
+
+  @override
+  String get adminMaintenanceNew => 'Plan maintenance';
+
+  @override
+  String get adminMaintenanceEditTitle => 'Edit window';
+
+  @override
+  String get adminMaintenanceStarts => 'Starts';
+
+  @override
+  String get adminMaintenanceEnds => 'Ends';
+
+  @override
+  String get adminMaintenanceInvalidPeriod =>
+      'The end has to be after the start.';
+
+  @override
+  String get adminMaintenanceCancelWindow => 'Cancel window';
+
+  @override
+  String get adminMaintenanceCancelTitle => 'Cancel this window?';
+
+  @override
+  String get adminMaintenanceCancelConfirm =>
+      'The window is withdrawn and is no longer announced to users.';
+
+  @override
+  String get adminMaintenanceSaved => 'Maintenance window saved';
+
+  @override
+  String get adminMaintenanceSaveFailed =>
+      'The maintenance window could not be saved';
+
+  @override
+  String get adminMaintenanceCancelled => 'Maintenance window cancelled';
+
+  @override
+  String get adminMaintenanceCancelFailed =>
+      'The maintenance window could not be cancelled';
+
+  @override
+  String get maintenanceWindowUpcoming => 'Upcoming';
+
+  @override
+  String get maintenanceWindowRunning => 'In progress';
+
+  @override
+  String get maintenanceWindowPast => 'Past';
+
+  @override
+  String maintenanceWindowPeriod(String period) {
+    return 'Period: $period';
+  }
 }

@@ -3,6 +3,8 @@ import 'package:provider/provider.dart';
 
 import '../controllers/maintenance_schedule_controller.dart';
 import '../l10n/app_localizations.dart';
+import '../models/maintenance_window.dart';
+import '../utils/maintenance_period.dart';
 
 /// Banner announcing an upcoming maintenance window.
 ///
@@ -25,14 +27,11 @@ class MaintenanceBanner extends StatelessWidget {
 
     final AppLocalizations l10n = AppLocalizations.of(context);
     final MaterialLocalizations material = MaterialLocalizations.of(context);
-    final TimeOfDay startTime = TimeOfDay.fromDateTime(
-      window.startsAt.toLocal(),
+    final String period = formatMaintenancePeriod(
+      material,
+      window.startsAt,
+      window.endsAt,
     );
-    final TimeOfDay endTime = TimeOfDay.fromDateTime(window.endsAt.toLocal());
-    final String period =
-        '${material.formatMediumDate(window.startsAt.toLocal())} · '
-        '${material.formatTimeOfDay(startTime)} – '
-        '${material.formatTimeOfDay(endTime)}';
 
     return Material(
       color: Theme.of(context).colorScheme.secondaryContainer,

@@ -1381,5 +1381,95 @@
   "dismiss": "Dismiss",
   "@dismiss": {
     "description": "Button that hides a dismissible banner."
+  },
+
+  "adminMaintenance": "Maintenance windows",
+  "@adminMaintenance": {
+    "description": "Title of the administrator page that manages announced maintenance windows, and label of its entry in the navigation drawer."
+  },
+  "adminMaintenanceEmpty": "No maintenance windows are planned.",
+  "@adminMaintenanceEmpty": {
+    "description": "Placeholder on the administrator maintenance page when the list is empty."
+  },
+  "adminMaintenanceLoadFailed": "Failed to load the maintenance windows",
+  "@adminMaintenanceLoadFailed": {
+    "description": "Error shown on the administrator maintenance page when the list cannot be loaded."
+  },
+  "adminMaintenanceShowPast": "Show past windows",
+  "@adminMaintenanceShowPast": {
+    "description": "Tooltip of the toggle that adds already elapsed windows to the administrator maintenance list."
+  },
+  "adminMaintenanceHidePast": "Hide past windows",
+  "@adminMaintenanceHidePast": {
+    "description": "Tooltip of the toggle that hides already elapsed windows on the administrator maintenance list."
+  },
+  "adminMaintenanceNew": "Plan maintenance",
+  "@adminMaintenanceNew": {
+    "description": "Tooltip of the button that announces a new maintenance window, and title of the dialog that collects it."
+  },
+  "adminMaintenanceEditTitle": "Edit window",
+  "@adminMaintenanceEditTitle": {
+    "description": "Title of the dialog that corrects the period of an announced maintenance window."
+  },
+  "adminMaintenanceStarts": "Starts",
+  "@adminMaintenanceStarts": {
+    "description": "Label of the start date and time of a maintenance window in the editor dialog."
+  },
+  "adminMaintenanceEnds": "Ends",
+  "@adminMaintenanceEnds": {
+    "description": "Label of the end date and time of a maintenance window in the editor dialog."
+  },
+  "adminMaintenanceInvalidPeriod": "The end has to be after the start.",
+  "@adminMaintenanceInvalidPeriod": {
+    "description": "Validation message in the maintenance window editor when the entered period is inverted."
+  },
+  "adminMaintenanceCancelWindow": "Cancel window",
+  "@adminMaintenanceCancelWindow": {
+    "description": "Button that withdraws an announced maintenance window, and the confirmation button of that dialog."
+  },
+  "adminMaintenanceCancelTitle": "Cancel this window?",
+  "@adminMaintenanceCancelTitle": {
+    "description": "Title of the dialog confirming that an announced maintenance window is withdrawn."
+  },
+  "adminMaintenanceCancelConfirm": "The window is withdrawn and is no longer announced to users.",
+  "@adminMaintenanceCancelConfirm": {
+    "description": "Body of the dialog confirming that an announced maintenance window is withdrawn."
+  },
+  "adminMaintenanceSaved": "Maintenance window saved",
+  "@adminMaintenanceSaved": {
+    "description": "Confirmation shown after a maintenance window was created or corrected."
+  },
+  "adminMaintenanceSaveFailed": "The maintenance window could not be saved",
+  "@adminMaintenanceSaveFailed": {
+    "description": "Error shown when a maintenance window could not be created or corrected."
+  },
+  "adminMaintenanceCancelled": "Maintenance window cancelled",
+  "@adminMaintenanceCancelled": {
+    "description": "Confirmation shown after a maintenance window was withdrawn."
+  },
+  "adminMaintenanceCancelFailed": "The maintenance window could not be cancelled",
+  "@adminMaintenanceCancelFailed": {
+    "description": "Error shown when a maintenance window could not be withdrawn."
+  },
+  "maintenanceWindowUpcoming": "Upcoming",
+  "@maintenanceWindowUpcoming": {
+    "description": "Status of a maintenance window that has not opened yet."
+  },
+  "maintenanceWindowRunning": "In progress",
+  "@maintenanceWindowRunning": {
+    "description": "Status of a maintenance window that is open right now."
+  },
+  "maintenanceWindowPast": "Past",
+  "@maintenanceWindowPast": {
+    "description": "Status of a maintenance window that is over."
+  },
+  "maintenanceWindowPeriod": "Period: {period}",
+  "@maintenanceWindowPeriod": {
+    "description": "Label of the period of a maintenance window; {period} is the localized date and time range.",
+    "placeholders": {
+      "period": {
+        "type": "String"
+      }
+    }
   }
 }
