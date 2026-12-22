@@ -778,9 +778,53 @@
       }
     }
   },
-  "isAdminLabel": "Administrator",
-  "@isAdminLabel": {
-    "description": "Label for the read-only administrator status shown to admin users."
+  "roleLabel": "Role",
+  "@roleLabel": {
+    "description": "Label for the read-only role shown in user profiles."
+  },
+  "userRoleUser": "User",
+  "@userRoleUser": {
+    "description": "Label for the regular user role."
+  },
+  "userRoleQuestionAdmin": "Question admin",
+  "@userRoleQuestionAdmin": {
+    "description": "Label for the question moderation role."
+  },
+  "userRoleSuperAdmin": "Super admin",
+  "@userRoleSuperAdmin": {
+    "description": "Label for the super-administrator role."
+  },
+  "userRoleUnknown": "Unknown",
+  "@userRoleUnknown": {
+    "description": "Fail-closed label for a missing or unknown role."
+  },
+  "notAuthorizedTitle": "Not authorized",
+  "@notAuthorizedTitle": {
+    "description": "Title shown when a role cannot access an administrative area."
+  },
+  "notAuthorizedMessage": "Your current role does not allow access to this area.",
+  "@notAuthorizedMessage": {
+    "description": "Explanation shown on the not-authorized screen."
+  },
+  "backToQuestions": "Back to questions",
+  "@backToQuestions": {
+    "description": "Button that leaves an administrative screen."
+  },
+  "refreshSession": "Refresh session",
+  "@refreshSession": {
+    "description": "Button that reconciles a stale or legacy role snapshot."
+  },
+  "accountLockedTitle": "Account locked",
+  "@accountLockedTitle": {
+    "description": "Title of the inactive-account screen."
+  },
+  "accountLockedMessage": "Your account has been locked. Please contact support to restore access.",
+  "@accountLockedMessage": {
+    "description": "Explanation shown to an inactive user."
+  },
+  "goToLogin": "Go to login",
+  "@goToLogin": {
+    "description": "Button that leaves the locked-account screen."
   },
   "yes": "Yes",
   "@yes": {
@@ -993,6 +1037,14 @@
   "@adminReviewQueue": {
     "description": "Drawer / page title for the administrator review queue of submitted questions."
   },
+  "reviewFilterLabel": "Filter reviews by status",
+  "@reviewFilterLabel": {
+    "description": "Tooltip for the review queue status filter."
+  },
+  "reviewFilterAll": "All reviews",
+  "@reviewFilterAll": {
+    "description": "Status filter option that shows pending and rejected reviews."
+  },
   "adminSubmissionsEmpty": "There are no submissions to review.",
   "@adminSubmissionsEmpty": {
     "description": "Empty-state message on the admin review-queue page when there are no pending submissions."
@@ -1155,6 +1207,54 @@
   "deactivateUserFailed": "Failed to deactivate user",
   "@deactivateUserFailed": {
     "description": "Error message shown when deactivating a user fails."
+  },
+  "activateUserConfirm": "Activate {username}?",
+  "@activateUserConfirm": {
+    "description": "Confirmation shown before activating a user.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "deactivateUserConfirm": "Deactivate {username}? They will receive account-locked responses on protected requests.",
+  "@deactivateUserConfirm": {
+    "description": "Confirmation shown before deactivating a user, including self-deactivation.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteToQuestionAdmin": "Promote to question admin",
+  "@promoteToQuestionAdmin": {
+    "description": "Button that promotes a regular user to question administrator."
+  },
+  "promoteUserConfirm": "Promote {username} to question admin?",
+  "@promoteUserConfirm": {
+    "description": "Confirmation shown before promoting a regular user.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteUserSuccess": "{username} is now a question admin. They must log in again or refresh before the new permissions apply.",
+  "@promoteUserSuccess": {
+    "description": "Success message explaining the target user's token snapshot.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteUserFailed": "Failed to promote user",
+  "@promoteUserFailed": {
+    "description": "Error shown when promotion fails."
+  },
+  "promoteUserConflict": "This user cannot be promoted. Refreshing the user details.",
+  "@promoteUserConflict": {
+    "description": "Error shown when promotion conflicts with the target's current role."
   },
 
   "configuration": "Configuration",

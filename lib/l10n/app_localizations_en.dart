@@ -599,7 +599,42 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get isAdminLabel => 'Administrator';
+  String get roleLabel => 'Role';
+
+  @override
+  String get userRoleUser => 'User';
+
+  @override
+  String get userRoleQuestionAdmin => 'Question admin';
+
+  @override
+  String get userRoleSuperAdmin => 'Super admin';
+
+  @override
+  String get userRoleUnknown => 'Unknown';
+
+  @override
+  String get notAuthorizedTitle => 'Not authorized';
+
+  @override
+  String get notAuthorizedMessage =>
+      'Your current role does not allow access to this area.';
+
+  @override
+  String get backToQuestions => 'Back to questions';
+
+  @override
+  String get refreshSession => 'Refresh session';
+
+  @override
+  String get accountLockedTitle => 'Account locked';
+
+  @override
+  String get accountLockedMessage =>
+      'Your account has been locked. Please contact support to restore access.';
+
+  @override
+  String get goToLogin => 'Go to login';
 
   @override
   String get yes => 'Yes';
@@ -758,6 +793,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get adminReviewQueue => 'Review Queue';
 
   @override
+  String get reviewFilterLabel => 'Filter reviews by status';
+
+  @override
+  String get reviewFilterAll => 'All reviews';
+
+  @override
   String get adminSubmissionsEmpty => 'There are no submissions to review.';
 
   @override
@@ -876,6 +917,36 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get deactivateUserFailed => 'Failed to deactivate user';
+
+  @override
+  String activateUserConfirm(String username) {
+    return 'Activate $username?';
+  }
+
+  @override
+  String deactivateUserConfirm(String username) {
+    return 'Deactivate $username? They will receive account-locked responses on protected requests.';
+  }
+
+  @override
+  String get promoteToQuestionAdmin => 'Promote to question admin';
+
+  @override
+  String promoteUserConfirm(String username) {
+    return 'Promote $username to question admin?';
+  }
+
+  @override
+  String promoteUserSuccess(String username) {
+    return '$username is now a question admin. They must log in again or refresh before the new permissions apply.';
+  }
+
+  @override
+  String get promoteUserFailed => 'Failed to promote user';
+
+  @override
+  String get promoteUserConflict =>
+      'This user cannot be promoted. Refreshing the user details.';
 
   @override
   String get configuration => 'Configuration';

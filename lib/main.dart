@@ -12,7 +12,9 @@ import 'controllers/auth_controller.dart';
 import 'controllers/configuration_controller.dart';
 import 'controllers/maintenance_controller.dart';
 import 'controllers/maintenance_schedule_controller.dart';
+import 'controllers/question_cache_controller.dart';
 import 'pages/login_page.dart';
+import 'pages/admin_route_guard.dart';
 import 'pages/home_shell.dart';
 import 'pages/forgot_password_page.dart';
 import 'pages/reset_password_page.dart';
@@ -53,8 +55,11 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MultiProvider(
       providers: [
+        ChangeNotifierProvider(create: (_) => MaintenanceController()..start()),
         ChangeNotifierProvider(
-          create: (_) => AuthController()..checkAuthStatus(),
+          create: (context) => AuthController(
+            maintenanceController: context.read<MaintenanceController>(),
+          )..checkAuthStatus(),
         ),
         ChangeNotifierProvider(
           create: (_) => ConfigurationController()
@@ -62,7 +67,7 @@ class MyApp extends StatelessWidget {
             ..loadSavedConfiguration(),
         ),
         ChangeNotifierProvider(create: (_) => TutorialController()..load()),
-        ChangeNotifierProvider(create: (_) => MaintenanceController()..start()),
+        ChangeNotifierProvider(create: (_) => QuestionCacheController()),
         ChangeNotifierProvider(
           create: (_) => MaintenanceScheduleController()..start(),
         ),
@@ -106,13 +111,24 @@ class MyApp extends StatelessWidget {
               darkTheme: darkTheme,
               themeMode: config.themeMode,
               locale: config.locale,
-              // The maintenance gate sits above the Navigator so it covers
-              // every route, including the named ones.
-              home: const MaintenanceGate(),
+              // Wrap the Navigator itself so maintenance also covers named routes.
+              builder: (context, child) =>
+                  DeepLinkWrapper(child: MaintenanceGate(child: child)),
+              home: const TutorialGate(),
               routes: {
                 '/login': (context) => const LoginPage(),
                 '/forgot-password': (context) => const ForgotPasswordPage(),
                 '/account-locked': (context) => const AccountLockedPage(),
+                '/admin': (context) =>
+                    const AdminRouteGuard(area: AdminArea.moderation),
+                '/admin/questions': (context) =>
+                    const AdminRouteGuard(area: AdminArea.questionModeration),
+                '/admin/answer-submissions': (context) =>
+                    const AdminRouteGuard(area: AdminArea.answerModeration),
+                '/admin/users': (context) =>
+                    const AdminRouteGuard(area: AdminArea.users),
+                '/admin/maintenance': (context) =>
+                    const AdminRouteGuard(area: AdminArea.maintenance),
                 '/intro': (context) => const IntroCarouselPage(),
               },
               localizationsDelegates: [
@@ -128,26 +144,17 @@ class MyApp extends StatelessWidget {
   }
 }
 
-/// Blocks the whole app while the backend is in a maintenance window.
-///
-/// While [MaintenanceController] reports an active window (or has not yet
-/// determined the state) the [MaintenanceScreen] is shown instead of
-/// [TutorialGate]; as soon as the controller reports the window is over the
-/// regular app is rendered. Because this sits above the [MaterialApp]'s
-/// navigator it covers every route.
+/// Wraps the Navigator so active maintenance covers home and named routes.
 class MaintenanceGate extends StatelessWidget {
-  const MaintenanceGate({super.key});
+  const MaintenanceGate({super.key, required this.child});
+
+  final Widget? child;
 
   @override
   Widget build(BuildContext context) {
-    return Consumer<MaintenanceController>(
-      builder: (context, maintenance, _) {
-        if (maintenance.isActive) {
-          return const MaintenanceScreen();
-        }
-        return const TutorialGate();
-      },
-    );
+    final maintenance = context.watch<MaintenanceController>();
+    if (maintenance.isActive) return const MaintenanceScreen();
+    return child ?? const SizedBox.shrink();
   }
 }
 
@@ -160,8 +167,8 @@ class MaintenanceGate extends StatelessWidget {
 /// * When the introduction has never been completed (first run, or after a
 ///   manual reset from the configuration menu), [IntroCarousel] is shown.
 ///   Completing it marks the tutorial done and hands control over to the
-///   normal app ([DeepLinkWrapper]).
-/// * Otherwise the regular app ([DeepLinkWrapper]) is shown immediately.
+///   normal app ([AuthGate]).
+/// * Otherwise the regular app ([AuthGate]) is shown immediately.
 class TutorialGate extends StatelessWidget {
   const TutorialGate({super.key});
 
@@ -186,7 +193,7 @@ class TutorialGate extends StatelessWidget {
             onComplete: tutorial.complete,
           );
         }
-        return const DeepLinkWrapper();
+        return const AuthGate();
       },
     );
   }
@@ -210,6 +217,9 @@ class AuthGate extends StatelessWidget {
             body: Center(child: CircularProgressIndicator()),
           );
         }
+        if (auth.isAccountLocked) {
+          return const AccountLockedPage();
+        }
         if (auth.isAuthenticated) {
           return const HomeShell();
         }
@@ -222,19 +232,29 @@ class AuthGate extends StatelessWidget {
   }
 }
 
-/// Wraps [AuthGate] and listens for password-reset deep links.
+/// Initializes reset-password and admin deep-link callbacks.
+typedef DeepLinkInitializer =
+    Future<StreamSubscription<Uri>> Function(
+      void Function(String token) onResetTokenReceived, {
+      void Function(String route)? onAdminRouteReceived,
+    });
+
+/// App-scoped deep-link listener that survives route stack replacement.
 ///
-/// On startup this initialises [DeepLinkService], which:
-/// - reads the initial URI (cold-start link on mobile, `Uri.base` on web), and
-/// - subscribes to [DeepLinkService.uriStream] for links received while the
-///   app is already running (mobile only).
-///
-/// When a URI pointing at `/reset-password?token=…` is detected the
-/// [ResetPasswordPage] is pushed onto the navigation stack via
-/// [NavigationService.navigatorKey]. The subscription is stored in state so
-/// it is automatically disposed when the widget is unmounted.
+/// On startup this initialises [DeepLinkService], reads the initial URI, and
+/// subscribes to warm links. Reset-password and recognized admin links are
+/// dispatched through [NavigationService.navigatorKey]. Because this widget
+/// wraps the Navigator in [MaterialApp.builder], logging in or opening an admin
+/// route does not cancel the subscription.
 class DeepLinkWrapper extends StatefulWidget {
-  const DeepLinkWrapper({super.key});
+  const DeepLinkWrapper({
+    super.key,
+    required this.child,
+    this.initDeepLinks = DeepLinkService.init,
+  });
+
+  final Widget child;
+  final DeepLinkInitializer initDeepLinks;
 
   @override
   State<DeepLinkWrapper> createState() => _DeepLinkWrapperState();
@@ -256,9 +276,14 @@ class _DeepLinkWrapperState extends State<DeepLinkWrapper> {
   }
 
   Future<void> _initDeepLinks() async {
-    final subscription = await DeepLinkService.init(_handleResetToken);
+    final subscription = await widget.initDeepLinks(
+      _handleResetToken,
+      onAdminRouteReceived: _handleAdminRoute,
+    );
     if (mounted) {
       setState(() => _subscription = subscription);
+    } else {
+      await subscription.cancel();
     }
   }
 
@@ -272,10 +297,20 @@ class _DeepLinkWrapperState extends State<DeepLinkWrapper> {
         MaterialPageRoute(builder: (_) => ResetPasswordPage(token: token)),
       );
     });
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  /// Opens a recognized admin link through its existing role guard.
+  void _handleAdminRoute(String route) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      NavigationService.navigatorKey.currentState?.pushNamed(route);
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   Widget build(BuildContext context) {
-    return const AuthGate();
+    return widget.child;
   }
 }

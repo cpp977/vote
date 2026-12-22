@@ -29,10 +29,16 @@ class MaintenanceWindowPeriod {
 Future<MaintenanceWindowPeriod?> showMaintenanceWindowDialog(
   BuildContext context, {
   MaintenanceWindow? window,
+  MaintenanceWindowPeriod? initialPeriod,
+  String? errorMessage,
 }) {
   return showDialog<MaintenanceWindowPeriod>(
     context: context,
-    builder: (dialogContext) => _MaintenanceWindowDialog(window: window),
+    builder: (dialogContext) => _MaintenanceWindowDialog(
+      window: window,
+      initialPeriod: initialPeriod,
+      errorMessage: errorMessage,
+    ),
   );
 }
 
@@ -42,8 +48,14 @@ Future<MaintenanceWindowPeriod?> showMaintenanceWindowDialog(
 /// so the picked instants live as long as the dialog.
 class _MaintenanceWindowDialog extends StatefulWidget {
   final MaintenanceWindow? window;
+  final MaintenanceWindowPeriod? initialPeriod;
+  final String? errorMessage;
 
-  const _MaintenanceWindowDialog({this.window});
+  const _MaintenanceWindowDialog({
+    this.window,
+    this.initialPeriod,
+    this.errorMessage,
+  });
 
   @override
   State<_MaintenanceWindowDialog> createState() =>
@@ -58,6 +70,14 @@ class _MaintenanceWindowDialogState extends State<_MaintenanceWindowDialog> {
   @override
   void initState() {
     super.initState();
+    final MaintenanceWindowPeriod? initialPeriod = widget.initialPeriod;
+    if (initialPeriod != null) {
+      _period = MaintenanceWindowPeriod(
+        startsAt: initialPeriod.startsAt.toLocal(),
+        endsAt: initialPeriod.endsAt.toLocal(),
+      );
+      return;
+    }
     final MaintenanceWindow? window = widget.window;
     if (window == null) {
       final DateTime startsAt = DateTime.now().add(const Duration(hours: 1));
@@ -91,6 +111,13 @@ class _MaintenanceWindowDialogState extends State<_MaintenanceWindowDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            if (widget.errorMessage != null) ...[
+              Text(
+                widget.errorMessage!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+              const SizedBox(height: 12),
+            ],
             _PeriodTile(
               label: l10n.adminMaintenanceStarts,
               value: formatMaintenanceInstant(material, _period.startsAt),

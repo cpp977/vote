@@ -12,6 +12,9 @@ import '../widgets/configuration_menu.dart';
 import '../widgets/maintenance_window_dialog.dart';
 import '../widgets/snack_bars.dart';
 import '../widgets/user_menu_button.dart';
+import 'account_locked_page.dart';
+import 'login_page.dart';
+import 'not_authorized_page.dart';
 
 /// The administrator maintenance-window management page.
 ///
@@ -23,9 +26,7 @@ import '../widgets/user_menu_button.dart';
 /// Every change also refreshes [MaintenanceScheduleController], so the
 /// announcement banner reflects it without waiting for the next poll.
 ///
-/// This page is only reachable for users whose [AuthController.isAdmin] is
-/// `true` — the entry point lives in the burger menu and is hidden for everyone
-/// else.
+/// Direct routes and this page both require [AuthController.isSuperAdmin].
 class AdminMaintenancePage extends StatefulWidget {
   /// Called when the user picks a destination from the [AppDrawer]. Supplied by
   /// the composition root so this page never imports the questions page
@@ -56,6 +57,7 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
   List<MaintenanceWindow> _windows = <MaintenanceWindow>[];
   bool _isLoading = true;
   bool _includePast = false;
+  bool _isForbidden = false;
   String? _errorMessage;
 
   /// Ids of the windows whose cancellation is in flight, so their buttons can
@@ -75,15 +77,23 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
 
   /// Loads the announced windows from the backend.
   Future<void> _load() async {
-    final AppLocalizations l10n = AppLocalizations.of(context);
     if (!mounted) return;
+    final auth = context.read<AuthController>();
+    if (!auth.isAuthenticated || auth.isAccountLocked || !auth.isSuperAdmin) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    final AppLocalizations l10n = AppLocalizations.of(context);
     setState(() {
       _isLoading = true;
+      _isForbidden = false;
       _errorMessage = null;
     });
     try {
       final List<MaintenanceWindow> windows = await _adminService
           .getMaintenanceWindows(includePast: _includePast);
+      if (!mounted) return;
+      await auth.syncSessionFromStorage();
       if (!mounted) return;
       setState(() {
         _windows = windows;
@@ -97,8 +107,15 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
+      if (e.statusCode == 423) {
+        setState(() => _isLoading = false);
+        return;
+      }
       setState(() {
-        _errorMessage = l10n.adminMaintenanceLoadFailed;
+        _isForbidden = e.statusCode == 403;
+        _errorMessage = e.statusCode == 403
+            ? l10n.notAuthorizedMessage
+            : l10n.adminMaintenanceLoadFailed;
         _isLoading = false;
       });
     } catch (_) {
@@ -111,51 +128,85 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
   }
 
   /// Announces a new window, or corrects [window] when one is given.
-  Future<void> _edit([MaintenanceWindow? window]) async {
-    final MaintenanceWindowPeriod? period = await showMaintenanceWindowDialog(
-      context,
-      window: window,
-    );
-    if (period == null || !mounted) return;
+  Future<void> _edit([
+    MaintenanceWindow? window,
+    MaintenanceWindowPeriod? initialPeriod,
+    String? errorMessage,
+  ]) async {
+    var rejectedPeriod = initialPeriod;
+    var validationMessage = errorMessage;
+    final l10n = AppLocalizations.of(context);
 
-    final AppLocalizations l10n = AppLocalizations.of(context);
-    try {
-      if (window == null) {
-        await _adminService.createMaintenanceWindow(
-          startsAt: period.startsAt,
-          endsAt: period.endsAt,
-        );
-      } else {
-        await _adminService.updateMaintenanceWindow(
-          window.id,
-          startsAt: period.startsAt,
-          endsAt: period.endsAt,
-        );
-      }
+    while (mounted) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.adminMaintenanceSaved),
-          backgroundColor: Colors.green,
-        ),
+      final period = await showMaintenanceWindowDialog(
+        context,
+        window: window,
+        initialPeriod: rejectedPeriod,
+        errorMessage: validationMessage,
       );
-      _refreshAnnouncement();
-      await _load();
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      if (e.statusCode == 401) {
-        context.read<AuthController>().logout(showLoginPage: true);
+      if (period == null || !mounted) return;
+
+      try {
+        if (window == null) {
+          await _adminService.createMaintenanceWindow(
+            startsAt: period.startsAt,
+            endsAt: period.endsAt,
+          );
+        } else {
+          await _adminService.updateMaintenanceWindow(
+            window.id,
+            startsAt: period.startsAt,
+            endsAt: period.endsAt,
+          );
+        }
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(l10n.adminMaintenanceSaved),
+            backgroundColor: Colors.green,
+          ),
+        );
+        _refreshAnnouncement();
+        await _load();
+        return;
+      } on AdminException catch (e) {
+        if (!mounted) return;
+        if (e.statusCode == 401) {
+          context.read<AuthController>().logout(showLoginPage: true);
+          return;
+        }
+        if (e.statusCode == 423) return;
+        if (e.statusCode == 403) {
+          setState(() {
+            _isForbidden = true;
+            _errorMessage = l10n.notAuthorizedMessage;
+          });
+          return;
+        }
+        if (e.statusCode == 400) {
+          // Keep the same iterative editor flow and preserve all rejected input.
+          rejectedPeriod = period;
+          validationMessage = e.message.isNotEmpty
+              ? e.message
+              : l10n.adminMaintenanceSaveFailed;
+          continue;
+        }
+        if (e.statusCode == 404 || e.statusCode == 409) {
+          _refreshAnnouncement();
+          await _load();
+          if (!mounted) return;
+        }
+        showErrorSnackBar(
+          context,
+          e.message.isNotEmpty ? e.message : l10n.adminMaintenanceSaveFailed,
+        );
+        return;
+      } catch (_) {
+        if (!mounted) return;
+        showErrorSnackBar(context, l10n.adminMaintenanceSaveFailed);
         return;
       }
-      // A 409 (overlapping window) and a 400 (inverted period) carry the
-      // precise reason, which is more useful than the generic wording.
-      showErrorSnackBar(
-        context,
-        e.message.isNotEmpty ? e.message : l10n.adminMaintenanceSaveFailed,
-      );
-    } catch (_) {
-      if (!mounted) return;
-      showErrorSnackBar(context, l10n.adminMaintenanceSaveFailed);
     }
   }
 
@@ -201,6 +252,19 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
       if (e.statusCode == 401) {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
+      }
+      if (e.statusCode == 423) return;
+      if (e.statusCode == 403) {
+        setState(() {
+          _isForbidden = true;
+          _errorMessage = l10n.notAuthorizedMessage;
+        });
+        return;
+      }
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        _refreshAnnouncement();
+        await _load();
+        if (!mounted) return;
       }
       showErrorSnackBar(
         context,
@@ -259,6 +323,21 @@ class _AdminMaintenancePageState extends State<AdminMaintenancePage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    if (auth.isAccountLocked) return const AccountLockedPage();
+    if (!auth.isAuthenticated) return const LoginPage();
+    if (!auth.isSuperAdmin || _isForbidden) {
+      return NotAuthorizedPage(
+        message: _errorMessage,
+        onRefreshed: () {
+          setState(() {
+            _isForbidden = false;
+            _errorMessage = null;
+          });
+          _load();
+        },
+      );
+    }
     final AppLocalizations l10n = AppLocalizations.of(context);
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
 

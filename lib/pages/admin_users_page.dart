@@ -3,36 +3,37 @@ import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/user_role_localization.dart';
 import '../models/auth_models.dart';
 import '../services/admin_service.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/configuration_menu.dart';
 import '../widgets/user_menu_button.dart';
+import 'account_locked_page.dart';
 import 'admin_user_detail_page.dart';
+import 'login_page.dart';
+import 'not_authorized_page.dart';
 
-/// The administrator user management page.
-///
-/// Lists every registered user via `GET /admin/users`. This page is
-/// only reachable for users whose [AuthController.isAdmin] is `true` —
-/// the entry point lives in the burger menu and is hidden for everyone
-/// else. Tapping a user opens [AdminUserDetailPage] with the full
-/// details for that user.
+/// Super-admin-only user list backed by `GET /admin/users`.
 class AdminUsersPage extends StatefulWidget {
-  /// Called when the user picks a destination from the [AppDrawer].
-  /// Supplied by the composition root so this page never imports the
-  /// questions page directly (avoiding a circular dependency).
   final void Function(BuildContext context, String route) onNavigate;
+  final AdminService? adminService;
 
-  const AdminUsersPage({super.key, required this.onNavigate});
+  const AdminUsersPage({
+    super.key,
+    required this.onNavigate,
+    this.adminService,
+  });
 
   @override
   State<AdminUsersPage> createState() => _AdminUsersPageState();
 }
 
 class _AdminUsersPageState extends State<AdminUsersPage> {
-  final AdminService _adminService = AdminService();
-  List<User> _users = [];
+  late final AdminService _adminService = widget.adminService ?? AdminService();
+  List<AdminUserListItem> _users = [];
   bool _isLoading = true;
+  bool _isForbidden = false;
   String? _errorMessage;
 
   @override
@@ -43,16 +44,24 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     });
   }
 
-  /// Loads the user list from the backend.
   Future<void> _loadUsers() async {
-    final l10n = AppLocalizations.of(context);
     if (!mounted) return;
+    final auth = context.read<AuthController>();
+    if (!auth.isAuthenticated || auth.isAccountLocked || !auth.isSuperAdmin) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _isLoading = true;
+      _isForbidden = false;
       _errorMessage = null;
     });
     try {
       final users = await _adminService.getUsers();
+      if (!mounted) return;
+      // Reconcile a role rotated by the middleware while the request was away.
+      await auth.syncSessionFromStorage();
       if (!mounted) return;
       setState(() {
         _users = users;
@@ -65,8 +74,15 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
+      if (e.statusCode == 423) {
+        setState(() => _isLoading = false);
+        return;
+      }
       setState(() {
-        _errorMessage = l10n.adminUsersLoadFailed;
+        _isForbidden = e.statusCode == 403;
+        _errorMessage = e.statusCode == 403
+            ? l10n.notAuthorizedMessage
+            : l10n.adminUsersLoadFailed;
         _isLoading = false;
       });
     } catch (_) {
@@ -78,18 +94,50 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
     }
   }
 
-  /// Opens the detail screen for [user].
-  void _openDetails(User user) {
+  void _openDetails(AdminUserListItem user) {
+    if (!context.read<AuthController>().isSuperAdmin) return;
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (context) => AdminUserDetailPage(user: user)),
+      MaterialPageRoute(
+        builder: (context) => AdminUserDetailPage(
+          user: user,
+          adminService: _adminService,
+          onUserUpdated: _updateUser,
+          onUserRemoved: () => _loadUsers(),
+        ),
+      ),
     );
+  }
+
+  void _updateUser(User updated) {
+    if (!mounted) return;
+    setState(() {
+      final index = _users.indexWhere((user) => user.id == updated.id);
+      if (index != -1) {
+        _users[index] = AdminUserListItem.fromUser(updated);
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context);
+    final auth = context.watch<AuthController>();
+    if (auth.isAccountLocked) return const AccountLockedPage();
+    if (!auth.isAuthenticated) return const LoginPage();
+    if (!auth.isSuperAdmin || _isForbidden) {
+      return NotAuthorizedPage(
+        message: _errorMessage,
+        onRefreshed: () {
+          setState(() {
+            _isForbidden = false;
+            _errorMessage = null;
+          });
+          _loadUsers();
+        },
+      );
+    }
 
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       drawer: AppDrawer(selectedRoute: 'users', onSelect: widget.onNavigate),
       appBar: AppBar(
@@ -129,23 +177,10 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.people_outline,
-                      size: 64,
-                      color: Theme.of(
-                        context,
-                      ).colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      l10n.adminUsersEmpty,
-                      style: Theme.of(context).textTheme.bodyMedium,
-                      textAlign: TextAlign.center,
-                    ),
-                  ],
+                child: Text(
+                  l10n.adminUsersEmpty,
+                  style: Theme.of(context).textTheme.bodyMedium,
+                  textAlign: TextAlign.center,
                 ),
               ),
             )
@@ -186,23 +221,17 @@ class _AdminUsersPageState extends State<AdminUsersPage> {
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
-                                  l10n.adminUserId(user.id),
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.onSurfaceVariant,
-                                      ),
+                                  '${l10n.roleLabel}: ${userRoleLabel(l10n, user.role)}',
+                                ),
+                                Text(
+                                  user.isActive
+                                      ? l10n.adminUserActiveStatus
+                                      : l10n.adminUserInactiveStatus,
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
                             ),
                           ),
-                          if (user.isAdmin)
-                            Icon(
-                              Icons.shield_outlined,
-                              color: Theme.of(context).colorScheme.primary,
-                              size: 20,
-                            ),
                         ],
                       ),
                     ),

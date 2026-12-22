@@ -1148,11 +1148,77 @@ abstract class AppLocalizations {
   /// **'Failed to delete account: {error}'**
   String deleteAccountFailed(String error);
 
-  /// Label for the read-only administrator status shown to admin users.
+  /// Label for the read-only role shown in user profiles.
   ///
   /// In en, this message translates to:
-  /// **'Administrator'**
-  String get isAdminLabel;
+  /// **'Role'**
+  String get roleLabel;
+
+  /// Label for the regular user role.
+  ///
+  /// In en, this message translates to:
+  /// **'User'**
+  String get userRoleUser;
+
+  /// Label for the question moderation role.
+  ///
+  /// In en, this message translates to:
+  /// **'Question admin'**
+  String get userRoleQuestionAdmin;
+
+  /// Label for the super-administrator role.
+  ///
+  /// In en, this message translates to:
+  /// **'Super admin'**
+  String get userRoleSuperAdmin;
+
+  /// Fail-closed label for a missing or unknown role.
+  ///
+  /// In en, this message translates to:
+  /// **'Unknown'**
+  String get userRoleUnknown;
+
+  /// Title shown when a role cannot access an administrative area.
+  ///
+  /// In en, this message translates to:
+  /// **'Not authorized'**
+  String get notAuthorizedTitle;
+
+  /// Explanation shown on the not-authorized screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Your current role does not allow access to this area.'**
+  String get notAuthorizedMessage;
+
+  /// Button that leaves an administrative screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Back to questions'**
+  String get backToQuestions;
+
+  /// Button that reconciles a stale or legacy role snapshot.
+  ///
+  /// In en, this message translates to:
+  /// **'Refresh session'**
+  String get refreshSession;
+
+  /// Title of the inactive-account screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Account locked'**
+  String get accountLockedTitle;
+
+  /// Explanation shown to an inactive user.
+  ///
+  /// In en, this message translates to:
+  /// **'Your account has been locked. Please contact support to restore access.'**
+  String get accountLockedMessage;
+
+  /// Button that leaves the locked-account screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Go to login'**
+  String get goToLogin;
 
   /// Value shown for the administrator status when the user is an admin.
   ///
@@ -1442,6 +1508,18 @@ abstract class AppLocalizations {
   /// **'Review Queue'**
   String get adminReviewQueue;
 
+  /// Tooltip for the review queue status filter.
+  ///
+  /// In en, this message translates to:
+  /// **'Filter reviews by status'**
+  String get reviewFilterLabel;
+
+  /// Status filter option that shows pending and rejected reviews.
+  ///
+  /// In en, this message translates to:
+  /// **'All reviews'**
+  String get reviewFilterAll;
+
   /// Empty-state message on the admin review-queue page when there are no pending submissions.
   ///
   /// In en, this message translates to:
@@ -1663,6 +1741,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Failed to deactivate user'**
   String get deactivateUserFailed;
+
+  /// Confirmation shown before activating a user.
+  ///
+  /// In en, this message translates to:
+  /// **'Activate {username}?'**
+  String activateUserConfirm(String username);
+
+  /// Confirmation shown before deactivating a user, including self-deactivation.
+  ///
+  /// In en, this message translates to:
+  /// **'Deactivate {username}? They will receive account-locked responses on protected requests.'**
+  String deactivateUserConfirm(String username);
+
+  /// Button that promotes a regular user to question administrator.
+  ///
+  /// In en, this message translates to:
+  /// **'Promote to question admin'**
+  String get promoteToQuestionAdmin;
+
+  /// Confirmation shown before promoting a regular user.
+  ///
+  /// In en, this message translates to:
+  /// **'Promote {username} to question admin?'**
+  String promoteUserConfirm(String username);
+
+  /// Success message explaining the target user's token snapshot.
+  ///
+  /// In en, this message translates to:
+  /// **'{username} is now a question admin. They must log in again or refresh before the new permissions apply.'**
+  String promoteUserSuccess(String username);
+
+  /// Error shown when promotion fails.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed to promote user'**
+  String get promoteUserFailed;
+
+  /// Error shown when promotion conflicts with the target's current role.
+  ///
+  /// In en, this message translates to:
+  /// **'This user cannot be promoted. Refreshing the user details.'**
+  String get promoteUserConflict;
 
   /// Top-level menu label for the app configuration menu in the AppBar.
   ///

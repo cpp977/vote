@@ -81,6 +81,79 @@ void main() {
       );
     });
 
+    testWidgets('prefers initialPeriod over the corrected window period', (
+      tester,
+    ) async {
+      final DateTime windowStartsAt = DateTime.now().add(
+        const Duration(days: 2),
+      );
+      final MaintenanceWindowPeriod initialPeriod = MaintenanceWindowPeriod(
+        startsAt: DateTime.utc(2031, 4, 5, 9, 30),
+        endsAt: DateTime.utc(2031, 4, 5, 11, 45),
+      );
+
+      final MaintenanceWindowPeriod? period = await _openDialog(
+        tester,
+        window: MaintenanceWindow(
+          id: 6,
+          startsAt: windowStartsAt.toUtc(),
+          endsAt: windowStartsAt.add(const Duration(hours: 3)).toUtc(),
+        ),
+        initialPeriod: initialPeriod,
+      );
+
+      expect(period, isNotNull);
+      expect(
+        period!.startsAt.microsecondsSinceEpoch,
+        initialPeriod.startsAt.microsecondsSinceEpoch,
+      );
+      expect(
+        period.endsAt.microsecondsSinceEpoch,
+        initialPeriod.endsAt.microsecondsSinceEpoch,
+      );
+    });
+
+    testWidgets('prefers initialPeriod over the proposed default period', (
+      tester,
+    ) async {
+      final MaintenanceWindowPeriod initialPeriod = MaintenanceWindowPeriod(
+        startsAt: DateTime.utc(2032, 6, 7, 8, 15),
+        endsAt: DateTime.utc(2032, 6, 7, 10, 45),
+      );
+
+      final MaintenanceWindowPeriod? period = await _openDialog(
+        tester,
+        initialPeriod: initialPeriod,
+      );
+
+      expect(period, isNotNull);
+      expect(
+        period!.startsAt.microsecondsSinceEpoch,
+        initialPeriod.startsAt.microsecondsSinceEpoch,
+      );
+      expect(
+        period.endsAt.microsecondsSinceEpoch,
+        initialPeriod.endsAt.microsecondsSinceEpoch,
+      );
+    });
+
+    testWidgets('renders the supplied error message', (tester) async {
+      const String message = 'The backend rejected this period.';
+
+      await _openDialog(tester, errorMessage: message, keepOpen: true);
+
+      final Finder messageFinder = find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text(message),
+      );
+      expect(messageFinder, findsOneWidget);
+      final BuildContext context = tester.element(find.byType(AlertDialog));
+      expect(
+        tester.widget<Text>(messageFinder).style?.color,
+        Theme.of(context).colorScheme.error,
+      );
+    });
+
     testWidgets('returns nothing when the administrator dismisses it', (
       tester,
     ) async {
@@ -173,18 +246,22 @@ enum _Pick { start, end }
 
 /// Pumps a host that opens the dialog and returns what the dialog answered.
 ///
-/// [window] is corrected instead of created; [dismiss] closes the dialog with
-/// Cancel instead of Save; [pick] taps one of the two rows so the date and time
-/// pickers are exercised, and [cancelDatePicker] / [cancelTimePicker] dismiss
-/// them again.
+/// [window] is corrected instead of created; [initialPeriod] and [errorMessage]
+/// are forwarded to the dialog. [dismiss] closes the dialog with Cancel instead
+/// of Save; [pick] taps one of the two rows so the date and time pickers are
+/// exercised, and [cancelDatePicker] / [cancelTimePicker] dismiss them again.
+/// [keepOpen] leaves a valid dialog open so its content can be inspected.
 Future<MaintenanceWindowPeriod?> _openDialog(
   WidgetTester tester, {
   MaintenanceWindow? window,
+  MaintenanceWindowPeriod? initialPeriod,
+  String? errorMessage,
   bool dismiss = false,
   _Pick? pick,
   bool cancelDatePicker = false,
   bool cancelTimePicker = false,
   bool expectInvalid = false,
+  bool keepOpen = false,
 }) async {
   final Completer<MaintenanceWindowPeriod?> answer = Completer();
 
@@ -198,7 +275,12 @@ Future<MaintenanceWindowPeriod?> _openDialog(
           return TextButton(
             onPressed: () async {
               final MaintenanceWindowPeriod? period =
-                  await showMaintenanceWindowDialog(context, window: window);
+                  await showMaintenanceWindowDialog(
+                    context,
+                    window: window,
+                    initialPeriod: initialPeriod,
+                    errorMessage: errorMessage,
+                  );
               answer.complete(period);
             },
             child: const Text('open'),
@@ -223,8 +305,8 @@ Future<MaintenanceWindowPeriod?> _openDialog(
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     result = await answer.future;
-  } else if (expectInvalid) {
-    // Nothing is saved: the caller inspects the disabled button instead.
+  } else if (expectInvalid || keepOpen) {
+    // Nothing is saved: the caller inspects the dialog instead.
     result = null;
   } else {
     await tester.tap(find.text(dismiss ? 'Cancel' : 'Save'));

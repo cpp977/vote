@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../config/api_config.dart';
 import '../controllers/auth_controller.dart';
+import '../controllers/question_cache_controller.dart';
 import '../l10n/app_localizations.dart' show AppLocalizations;
 import '../models/answer_option.dart';
 import '../models/answer_stats.dart';
@@ -75,6 +76,9 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
   // Delete answer state
   bool _isDeletingAnswer = false;
 
+  QuestionCacheController? _cacheController;
+  int _cacheRevision = 0;
+
   @override
   void initState() {
     super.initState();
@@ -93,6 +97,12 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
     // Refresh the statistics tag contract (bucket width, nationalities,
     // newly added tags); failures keep the built-in fallback dimensions.
     unawaited(_statsController.loadMeta());
+    _cacheController = Provider.of<QuestionCacheController?>(
+      context,
+      listen: false,
+    );
+    _cacheRevision = _cacheController?.revision ?? 0;
+    _cacheController?.addListener(_handleCacheInvalidation);
     // Defer other initial fetches until after the first frame is built so the
     // build context can depend on inherited widgets such as `AppLocalizations`.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -106,8 +116,29 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
 
   @override
   void dispose() {
+    _cacheController?.removeListener(_handleCacheInvalidation);
     _statsController.dispose();
     super.dispose();
+  }
+
+  void _handleCacheInvalidation() {
+    final revision = _cacheController?.revision ?? 0;
+    if (revision == _cacheRevision) return;
+    _cacheRevision = revision;
+    if (!mounted) return;
+    unawaited(_fetchAnswers());
+    unawaited(_statsController.refresh());
+  }
+
+  void _invalidatePublicQuestions() {
+    final controller = Provider.of<QuestionCacheController?>(
+      context,
+      listen: false,
+    );
+    if (controller == null) return;
+    // This detail is about to pop; do not start redundant requests in itself.
+    _cacheRevision = controller.revision + 1;
+    controller.invalidate();
   }
 
   /// Deletes the current question (admin only).
@@ -115,7 +146,7 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
     final l10n = AppLocalizations.of(context);
     final authController = context.read<AuthController>();
 
-    if (!authController.isAdmin) return;
+    if (!authController.canModerateQuestions) return;
 
     final confirm = await showDialog<bool>(
       context: context,
@@ -145,6 +176,7 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
     try {
       await _adminService.deleteQuestion(widget.question.id);
       if (!mounted) return;
+      _invalidatePublicQuestions();
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -163,8 +195,18 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
       }
     } on AdminException catch (e) {
       if (!mounted) return;
-      if (e.statusCode == 401 || e.statusCode == 403) {
+      if (e.statusCode == 401) {
         context.read<AuthController>().logout(showLoginPage: true);
+        return;
+      }
+      if (e.statusCode == 404) {
+        // The question disappeared; invalidate the parent collection immediately.
+        _invalidatePublicQuestions();
+        Navigator.of(context).pop(true);
+        return;
+      }
+      if (e.statusCode == 403) {
+        showErrorSnackBar(context, l10n.notAuthorizedMessage);
         return;
       }
       showErrorSnackBar(context, l10n.deleteQuestionFailed);
@@ -183,7 +225,7 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
     final l10n = AppLocalizations.of(context);
     final authController = context.read<AuthController>();
 
-    if (!authController.isAdmin) return;
+    if (!authController.canModerateQuestions) return;
 
     final TextEditingController textController = TextEditingController(
       text: widget.question.text,
@@ -273,6 +315,7 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
     try {
       await _adminService.changeQuestionText(widget.question.id, result);
       if (!mounted) return;
+      _invalidatePublicQuestions();
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -288,8 +331,18 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
       }
     } on AdminException catch (e) {
       if (!mounted) return;
-      if (e.statusCode == 401 || e.statusCode == 403) {
+      if (e.statusCode == 401) {
         context.read<AuthController>().logout(showLoginPage: true);
+        return;
+      }
+      if (e.statusCode == 404) {
+        // The question disappeared; invalidate the parent collection immediately.
+        _invalidatePublicQuestions();
+        Navigator.of(context).pop(true);
+        return;
+      }
+      if (e.statusCode == 403) {
+        showErrorSnackBar(context, l10n.notAuthorizedMessage);
         return;
       }
       showErrorSnackBar(context, l10n.changeQuestionFailed);
@@ -449,10 +502,8 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
       } else if (response.statusCode == 401) {
         NavigationService.navigateToLogin();
       } else if (response.statusCode == 404) {
-        setState(() {
-          _errorMessage = l10n.questionNotFound;
-          _isLoading = false;
-        });
+        _invalidatePublicQuestions();
+        if (mounted) Navigator.of(context).pop(true);
       } else {
         setState(() {
           _errorMessage = l10n.serverError;
@@ -612,7 +663,7 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
         ),
         title: Text(l10n.questionDetailsTitle),
         actions: [
-          if (authController.isAdmin) ...[
+          if (authController.canModerateQuestions) ...[
             IconButton(
               onPressed: _isDeleting ? null : _deleteQuestion,
               icon: _isDeleting

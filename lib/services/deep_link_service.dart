@@ -10,6 +10,14 @@ import 'package:app_links/app_links.dart';
 const String kRootPath = '/';
 const String kResetPasswordPath = '/reset-password';
 
+const Set<String> _adminPaths = <String>{
+  '/admin',
+  '/admin/questions',
+  '/admin/answer-submissions',
+  '/admin/users',
+  '/admin/maintenance',
+};
+
 /// Centralized deep-link handler that works across **mobile**, **web**, and
 /// **desktop** (including Linux) via `package:app_links`.
 ///
@@ -73,6 +81,13 @@ class DeepLinkService {
     return token;
   }
 
+  /// Returns a recognized guarded admin route, or null for unrelated links.
+  static String? extractAdminRoute(Uri uri) {
+    var path = uri.path;
+    if (path.length > 1) path = path.replaceAll(RegExp(r'/+$'), '');
+    return _adminPaths.contains(path) ? path : null;
+  }
+
   /// Initializes deep-link handling and registers a callback that is invoked
   /// whenever a reset-password link is detected.
   ///
@@ -84,23 +99,24 @@ class DeepLinkService {
   /// Returns a [StreamSubscription] that should be cancelled (e.g. in a
   /// `dispose` method) to stop listening for new links.
   static Future<StreamSubscription<Uri>> init(
-    void Function(String token) onResetTokenReceived,
-  ) async {
-    // Check the initial URI (cold start).
-    final Uri? uri = await getInitialUri();
-    if (uri != null) {
+    void Function(String token) onResetTokenReceived, {
+    void Function(String route)? onAdminRouteReceived,
+  }) async {
+    void dispatch(Uri uri) {
       final String? token = extractResetToken(uri);
       if (token != null) {
         onResetTokenReceived(token);
+        return;
       }
+      final String? route = extractAdminRoute(uri);
+      if (route != null) onAdminRouteReceived?.call(route);
     }
 
+    // Check the initial URI (cold start).
+    final Uri? uri = await getInitialUri();
+    if (uri != null) dispatch(uri);
+
     // Listen for links received while the app is already running.
-    return uriStream.listen((Uri incomingUri) {
-      final String? token = extractResetToken(incomingUri);
-      if (token != null) {
-        onResetTokenReceived(token);
-      }
-    });
+    return uriStream.listen(dispatch);
   }
 }

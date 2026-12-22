@@ -5,6 +5,7 @@ import '../controllers/configuration_controller.dart';
 import '../controllers/maintenance_controller.dart';
 import '../models/auth_models.dart';
 import 'auth_service.dart';
+import 'auth_session_events.dart';
 import 'token_storage.dart';
 import 'navigation_service.dart';
 
@@ -18,7 +19,6 @@ import 'navigation_service.dart';
 class AuthMiddleware {
   final AuthService _authService;
   final TokenStorage _tokenStorage;
-  bool _isRefreshing = false;
 
   /// HTTP client used for requests. Can be overridden for testing.
   @visibleForTesting
@@ -159,61 +159,108 @@ class AuthMiddleware {
       return response;
     }
 
-    // Handle account locked (423) immediately: clear stored tokens and navigate to the account-locked page.
+    // A stale response must not clear a newer token generation.
     if (response.statusCode == 423) {
-      await _tokenStorage.clearAll();
-      // Navigate to the account locked screen using the global navigator key.
-      NavigationService.navigatorKey.currentState?.pushReplacementNamed(
-        '/account-locked',
-      );
-      // Return the response so callers can still inspect it if needed.
+      if (await _clearIfAccessTokenCurrent(token)) {
+        AuthSessionEvents.emit(AuthSessionEventType.locked);
+        NavigationService.navigatorKey.currentState?.pushReplacementNamed(
+          '/account-locked',
+        );
+      }
       return response;
     }
 
-    // If unauthorized and not already retrying, attempt token refresh
+    // If unauthorized and not already retrying, attempt one token refresh.
     if (response.statusCode == 401 && !isRetry) {
-      final refreshed = await _refreshToken();
-      if (refreshed) {
-        // Retry the request with the new token
-        return _makeRequest(
-          method,
-          url,
-          headers: headers,
-          body: body,
-          isRetry: true,
-        );
+      final refreshResult = await _refreshToken();
+      if (refreshResult == AuthRefreshResult.success) {
+        // A controller-owned refresh may have returned an inactive token.
+        // Re-read the stored claims immediately before every protected retry.
+        final storedResult = await _resultForStoredToken();
+        if (storedResult == AuthRefreshResult.success) {
+          return _makeRequest(
+            method,
+            url,
+            headers: headers,
+            body: body,
+            isRetry: true,
+          );
+        }
+        if (storedResult == AuthRefreshResult.accountLocked) {
+          return http.Response('Account locked', 423);
+        }
+        return response;
+      }
+      if (refreshResult == AuthRefreshResult.accountLocked) {
+        return http.Response('Account locked', 423);
+      }
+      if (refreshResult == AuthRefreshResult.maintenance) {
+        return http.Response('Maintenance', 503);
+      }
+      if (refreshResult == AuthRefreshResult.retryable) {
+        // Do not let callers mistake a transport failure for confirmed 401.
+        return http.Response('Temporary authentication failure', 502);
       }
     }
 
+    if (response.statusCode == 401 &&
+        isRetry &&
+        await _clearIfAccessTokenCurrent(token)) {
+      AuthSessionEvents.emit(AuthSessionEventType.cleared);
+    }
     return response;
   }
 
-  /// Attempts to refresh the access token using the stored refresh token.
-  /// Also re-fetches categories with the new token to prevent stale data.
-  /// Returns true if successful, false otherwise.
-  Future<bool> _refreshToken() async {
-    if (_isRefreshing) {
-      // Wait for the ongoing refresh to complete
-      while (_isRefreshing) {
-        await Future.delayed(const Duration(milliseconds: 100));
-      }
-      return await _tokenStorage.hasTokens();
-    }
+  /// Shares one in-flight rotation across controllers and HTTP clients.
+  Future<AuthRefreshResult> _refreshToken() {
+    return AuthRefreshCoordinator.run(_performRefresh);
+  }
 
-    _isRefreshing = true;
+  /// Refreshes both tokens and validates the new role/active-state snapshots.
+  Future<AuthRefreshResult> _performRefresh() async {
+    String? refreshToken;
     try {
-      final refreshToken = await _tokenStorage.getRefreshToken();
+      refreshToken = await _tokenStorage.getRefreshToken();
       if (refreshToken == null) {
-        return false;
+        if (!await _clearIfRefreshTokenCurrent(null)) {
+          return await _resultForStoredToken();
+        }
+        AuthSessionEvents.emit(AuthSessionEventType.cleared);
+        return AuthRefreshResult.invalidSession;
       }
 
-      final request = RefreshRequest(refreshToken: refreshToken);
-      final response = await _authService.refresh(request);
+      final response = await _authService.refresh(
+        RefreshRequest(refreshToken: refreshToken),
+      );
+      if (await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _resultForStoredToken();
+      }
+      final claims = AccessTokenClaims.tryFromJwt(response.accessToken);
+      if (claims == null || claims.isExpired()) {
+        if (!await _clearIfRefreshTokenCurrent(refreshToken)) {
+          return await _resultForStoredToken();
+        }
+        AuthSessionEvents.emit(AuthSessionEventType.cleared);
+        return AuthRefreshResult.invalidSession;
+      }
 
-      await _tokenStorage.setAccessToken(response.accessToken);
-      await _tokenStorage.setRefreshToken(response.refreshToken);
+      final stored = await _tokenStorage.setTokenPairIfRefreshTokenCurrent(
+        response,
+        refreshToken,
+      );
+      if (!stored) return await _resultForStoredToken();
+      await _tokenStorage.setAccessTokenClaims(claims);
+      if (!claims.isActive) {
+        if (!await _clearIfRefreshTokenCurrent(response.refreshToken)) {
+          return await _resultForStoredToken();
+        }
+        _lockAccount();
+        return AuthRefreshResult.accountLocked;
+      }
+      AuthSessionEvents.emit(AuthSessionEventType.changed);
 
-      // Re-fetch categories with the new token to ensure they stay up-to-date
+      // Categories are public data, but refresh them with the new token just
+      // like the other authenticated state. Failure does not undo rotation.
       try {
         final languageCode = ConfigurationController.currentLanguageCode;
         final cats = await _authService.getCategories(
@@ -223,24 +270,73 @@ class AuthMiddleware {
         final map = <int, String>{for (final c in cats) c.id: c.name};
         await _tokenStorage.setCategories(map);
       } catch (_) {
-        // Category fetch failed but token refresh succeeded.
-        // User can still browse questions without category filter.
         debugPrint(
           'Warning: Failed to refresh categories during token refresh',
         );
       }
 
-      return true;
+      return AuthRefreshResult.success;
     } on ApiException catch (e) {
-      // If refresh fails with 401, tokens are invalid - clear them
-      if (e.statusCode == 401) {
-        await _tokenStorage.clearAll();
+      if (refreshToken != null &&
+          await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _resultForStoredToken();
       }
-      return false;
+      if (e.statusCode == 423) {
+        if (!await _clearIfRefreshTokenCurrent(refreshToken)) {
+          return await _resultForStoredToken();
+        }
+        _lockAccount();
+        return AuthRefreshResult.accountLocked;
+      }
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) {
+        if (!await _clearIfRefreshTokenCurrent(refreshToken)) {
+          return await _resultForStoredToken();
+        }
+        AuthSessionEvents.emit(AuthSessionEventType.cleared);
+        return AuthRefreshResult.invalidSession;
+      }
+      // Maintenance 503 and transport failures preserve the current pair.
+      if (e.statusCode == MaintenanceController.serviceUnavailableStatus) {
+        return AuthRefreshResult.maintenance;
+      }
+      return AuthRefreshResult.retryable;
     } catch (_) {
-      return false;
-    } finally {
-      _isRefreshing = false;
+      if (refreshToken != null &&
+          await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _resultForStoredToken();
+      }
+      return AuthRefreshResult.retryable;
     }
+  }
+
+  /// Resolves the result after another concurrent request completed refresh.
+  Future<AuthRefreshResult> _resultForStoredToken() async {
+    final accessToken = await _tokenStorage.getAccessToken();
+    final claims = accessToken == null
+        ? null
+        : AccessTokenClaims.tryFromJwt(accessToken);
+    if (claims == null || claims.isExpired()) {
+      return AuthRefreshResult.invalidSession;
+    }
+    if (!claims.isActive) {
+      _lockAccount();
+      return AuthRefreshResult.accountLocked;
+    }
+    return AuthRefreshResult.success;
+  }
+
+  Future<bool> _clearIfAccessTokenCurrent(String? accessToken) {
+    return _tokenStorage.clearAllIfAccessTokenCurrent(accessToken);
+  }
+
+  Future<bool> _clearIfRefreshTokenCurrent(String? refreshToken) {
+    return _tokenStorage.clearAllIfRefreshTokenCurrent(refreshToken);
+  }
+
+  void _lockAccount() {
+    AuthSessionEvents.emit(AuthSessionEventType.locked);
+    NavigationService.navigatorKey.currentState?.pushReplacementNamed(
+      '/account-locked',
+    );
   }
 }

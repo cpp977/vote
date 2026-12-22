@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:vote/models/answer_stats.dart';
 import 'package:vote/models/auth_models.dart';
@@ -5,7 +7,184 @@ import 'package:vote/models/question.dart';
 import 'package:vote/models/special_category.dart';
 import 'package:vote/utils/constants.dart';
 
+Map<String, dynamic> _accessTokenPayload() => <String, dynamic>{
+  'sub': 'user-id',
+  'username': 'testuser',
+  'role': 'question_admin',
+  'is_active': true,
+  'type': 'access',
+  'exp': 2000000000,
+};
+
+String _jwt(Map<String, dynamic> payload) {
+  final header = base64Url.encode(
+    utf8.encode(jsonEncode(<String, dynamic>{'alg': 'none', 'typ': 'JWT'})),
+  );
+  final body = base64Url.encode(utf8.encode(jsonEncode(payload)));
+  return '$header.$body.signature';
+}
+
 void main() {
+  group('UserRole', () {
+    test('uses and parses the exact backend role strings', () {
+      expect(
+        UserRole.values.map((role) => role.wireName),
+        orderedEquals(<String>['user', 'question_admin', 'super_admin']),
+      );
+      expect(UserRole.tryParse('user'), UserRole.user);
+      expect(UserRole.tryParse('question_admin'), UserRole.questionAdmin);
+      expect(UserRole.tryParse('super_admin'), UserRole.superAdmin);
+    });
+
+    test('rejects missing, unknown, and non-string roles', () {
+      for (final value in <Object?>[
+        null,
+        '',
+        'admin',
+        'Super_admin',
+        'question-admin',
+        true,
+        1,
+      ]) {
+        expect(UserRole.tryParse(value), isNull, reason: 'value: $value');
+      }
+    });
+
+    test('helpers grant only the documented administrative access', () {
+      expect(canModerateQuestions(null), isFalse);
+      expect(canModerateQuestions(UserRole.user), isFalse);
+      expect(canModerateQuestions(UserRole.questionAdmin), isTrue);
+      expect(canModerateQuestions(UserRole.superAdmin), isTrue);
+
+      expect(isSuperAdmin(null), isFalse);
+      expect(isSuperAdmin(UserRole.user), isFalse);
+      expect(isSuperAdmin(UserRole.questionAdmin), isFalse);
+      expect(isSuperAdmin(UserRole.superAdmin), isTrue);
+    });
+  });
+
+  group('AccessTokenClaims', () {
+    test('parses all required claims from JSON', () {
+      final claims = AccessTokenClaims.tryFromJson(_accessTokenPayload());
+
+      expect(claims, isNotNull);
+      expect(claims?.sub, 'user-id');
+      expect(claims?.username, 'testuser');
+      expect(claims?.role, UserRole.questionAdmin);
+      expect(claims?.isActive, isTrue);
+      expect(claims?.type, 'access');
+      expect(claims?.exp, 2000000000);
+    });
+
+    test('decodes a valid JWT payload', () {
+      final claims = AccessTokenClaims.tryFromJwt(_jwt(_accessTokenPayload()));
+
+      expect(claims, isNotNull);
+      expect(claims?.role, UserRole.questionAdmin);
+      expect(claims?.isActive, isTrue);
+    });
+
+    test('rejects malformed JWTs', () {
+      for (final token in <String>[
+        'not-a-jwt',
+        'one.two',
+        'one.%%%.three',
+        'one.${base64Url.encode(utf8.encode('not json'))}.three',
+      ]) {
+        expect(AccessTokenClaims.tryFromJwt(token), isNull);
+      }
+    });
+
+    test('rejects legacy and unknown-role JWTs', () {
+      final legacyPayload = _accessTokenPayload()
+        ..remove('role')
+        ..['is_admin'] = true;
+      final unknownRolePayload = _accessTokenPayload()
+        ..['role'] = 'administrator';
+
+      expect(AccessTokenClaims.tryFromJwt(_jwt(legacyPayload)), isNull);
+      expect(AccessTokenClaims.tryFromJwt(_jwt(unknownRolePayload)), isNull);
+    });
+
+    test('rejects missing or malformed required claims', () {
+      for (final key in <String>[
+        'sub',
+        'username',
+        'role',
+        'is_active',
+        'type',
+        'exp',
+      ]) {
+        final payload = _accessTokenPayload()..remove(key);
+        expect(
+          AccessTokenClaims.tryFromJson(payload),
+          isNull,
+          reason: 'missing $key',
+        );
+      }
+
+      final wrongType = _accessTokenPayload()..['type'] = 'refresh';
+      final wrongActive = _accessTokenPayload()..['is_active'] = 'true';
+      final emptySubject = _accessTokenPayload()..['sub'] = '';
+      expect(AccessTokenClaims.tryFromJson(wrongType), isNull);
+      expect(AccessTokenClaims.tryFromJson(wrongActive), isNull);
+      expect(AccessTokenClaims.tryFromJson(emptySubject), isNull);
+    });
+
+    test('expires at the exp boundary and afterwards', () {
+      final claims = AccessTokenClaims.tryFromJson(_accessTokenPayload())!;
+      final expiration = DateTime.fromMillisecondsSinceEpoch(
+        claims.exp * 1000,
+        isUtc: true,
+      );
+
+      expect(
+        claims.isExpired(now: expiration.subtract(const Duration(seconds: 1))),
+        isFalse,
+      );
+      expect(claims.isExpired(now: expiration), isTrue);
+      expect(
+        claims.isExpired(now: expiration.add(const Duration(seconds: 1))),
+        isTrue,
+      );
+    });
+  });
+
+  group('User.fromJson', () {
+    test('parses each exact backend role', () {
+      for (final role in UserRole.values) {
+        final user = User.fromJson(<String, dynamic>{
+          'id': 'user-id',
+          'username': 'testuser',
+          'email': 'test@example.com',
+          'role': role.wireName,
+        });
+
+        expect(user.role, role);
+      }
+    });
+
+    test('fails closed for missing, unknown, and legacy roles', () {
+      final base = <String, dynamic>{
+        'id': 'user-id',
+        'username': 'testuser',
+        'email': 'test@example.com',
+      };
+      final profiles = <Map<String, dynamic>>[
+        base,
+        {...base, 'role': 'administrator'},
+        {...base, 'is_admin': true},
+      ];
+
+      for (final profile in profiles) {
+        final user = User.fromJson(profile);
+        expect(user.role, isNull);
+        expect(canModerateQuestions(user.role), isFalse);
+        expect(isSuperAdmin(user.role), isFalse);
+      }
+    });
+  });
+
   group('Question.fromJson', () {
     test('parses all fields when present', () {
       final question = Question.fromJson({
@@ -184,6 +363,8 @@ void main() {
       expect(json.containsKey('birth_year'), isFalse);
       expect(json.containsKey('gender'), isFalse);
       expect(json.containsKey('nationality'), isFalse);
+      expect(json.containsKey('role'), isFalse);
+      expect(json.containsKey('is_admin'), isFalse);
       expect(json['username'], 'bob');
       expect(json['email'], 'bob@example.com');
       expect(json['password'], 'secret456');
@@ -238,6 +419,8 @@ void main() {
 
       expect(json.containsKey('gender'), isFalse);
       expect(json.containsKey('password'), isFalse);
+      expect(json.containsKey('role'), isFalse);
+      expect(json.containsKey('is_admin'), isFalse);
       expect(json['email'], 'new@example.com');
     });
   });

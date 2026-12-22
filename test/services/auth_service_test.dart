@@ -94,7 +94,7 @@ const _testUser = <String, dynamic>{
   'birth_year': 1990,
   'gender': 'f',
   'nationality': 'US',
-  'is_admin': false,
+  'role': 'user',
   'is_active': true,
 };
 
@@ -222,12 +222,16 @@ void main() {
 
         expect(user.username, 'testuser');
         expect(user.email, 'test@example.com');
+        expect(user.role, UserRole.user);
         expect(mockClient.requests, hasLength(1));
         expect(mockClient.requests.single.method, 'POST');
         expect(mockClient.requests.single.url, endsWith('/register'));
-        expect(mockClient.requests.single.jsonBody['username'], 'newuser');
-        expect(mockClient.requests.single.jsonBody['email'], 'new@example.com');
-        expect(mockClient.requests.single.jsonBody['password'], 'password123');
+        final body = mockClient.requests.single.jsonBody;
+        expect(body['username'], 'newuser');
+        expect(body['email'], 'new@example.com');
+        expect(body['password'], 'password123');
+        expect(body.containsKey('role'), isFalse);
+        expect(body.containsKey('is_admin'), isFalse);
       });
 
       test('includes optional fields when provided', () async {
@@ -268,6 +272,46 @@ void main() {
         expect(body.containsKey('gender'), isFalse);
         expect(body.containsKey('nationality'), isFalse);
       });
+
+      test('fails closed when the response role is unknown', () async {
+        mockClient.responseBody = {..._testUser, 'role': 'administrator'};
+        mockClient.statusCode = 201;
+
+        final user = await authService.register(
+          RegisterRequest(
+            username: 'newuser',
+            email: 'new@example.com',
+            password: 'password123',
+          ),
+        );
+
+        expect(user.role, isNull);
+        expect(canModerateQuestions(user.role), isFalse);
+        expect(isSuperAdmin(user.role), isFalse);
+      });
+
+      test(
+        'does not infer a role from a legacy admin response field',
+        () async {
+          final legacyUser = Map<String, dynamic>.from(_testUser)
+            ..remove('role')
+            ..['is_admin'] = true;
+          mockClient.responseBody = legacyUser;
+          mockClient.statusCode = 201;
+
+          final user = await authService.register(
+            RegisterRequest(
+              username: 'newuser',
+              email: 'new@example.com',
+              password: 'password123',
+            ),
+          );
+
+          expect(user.role, isNull);
+          expect(canModerateQuestions(user.role), isFalse);
+          expect(isSuperAdmin(user.role), isFalse);
+        },
+      );
 
       test('throws ApiException on 409 conflict', () async {
         mockClient.statusCode = 409;
@@ -426,15 +470,27 @@ void main() {
     });
 
     group('getCurrentUser', () {
-      test('returns User on 200', () async {
-        mockClient.responseBody = _testUser;
+      test('returns User with its exact role on 200', () async {
+        mockClient.responseBody = {..._testUser, 'role': 'question_admin'};
         mockClient.statusCode = 200;
 
         final user = await authService.getCurrentUser('valid-access-token');
 
         expect(user.username, 'testuser');
         expect(user.email, 'test@example.com');
+        expect(user.role, UserRole.questionAdmin);
         expect(mockClient.requests.single.url, endsWith('/me'));
+      });
+
+      test('fails closed when the profile role is unknown', () async {
+        mockClient.responseBody = {..._testUser, 'role': 'superadmin'};
+        mockClient.statusCode = 200;
+
+        final user = await authService.getCurrentUser('valid-access-token');
+
+        expect(user.role, isNull);
+        expect(canModerateQuestions(user.role), isFalse);
+        expect(isSuperAdmin(user.role), isFalse);
       });
 
       test('throws ApiException on 401', () async {
@@ -464,13 +520,31 @@ void main() {
 
         expect(user.email, 'updated@example.com');
         expect(user.gender, 'm');
+        expect(user.role, UserRole.user);
         expect(mockClient.requests.single.method, 'PATCH');
         expect(mockClient.requests.single.url, endsWith('/me'));
-        expect(
-          mockClient.requests.single.jsonBody['email'],
-          'updated@example.com',
+        final body = mockClient.requests.single.jsonBody;
+        expect(body['email'], 'updated@example.com');
+        expect(body['gender'], 'm');
+        expect(body.containsKey('role'), isFalse);
+        expect(body.containsKey('is_admin'), isFalse);
+      });
+
+      test('fails closed when the updated profile role is unknown', () async {
+        mockClient.responseBody = {..._testUser, 'role': 'root'};
+        mockClient.statusCode = 200;
+
+        final user = await authService.updateCurrentUser(
+          'access-token',
+          UpdateUserRequest(email: 'new@example.com'),
         );
-        expect(mockClient.requests.single.jsonBody['gender'], 'm');
+
+        expect(user.role, isNull);
+        expect(canModerateQuestions(user.role), isFalse);
+        expect(isSuperAdmin(user.role), isFalse);
+        final body = mockClient.requests.single.jsonBody;
+        expect(body.containsKey('role'), isFalse);
+        expect(body.containsKey('is_admin'), isFalse);
       });
 
       test('includes password when provided', () async {

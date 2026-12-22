@@ -610,7 +610,42 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get isAdminLabel => 'Administrator';
+  String get roleLabel => 'Rolle';
+
+  @override
+  String get userRoleUser => 'Benutzer';
+
+  @override
+  String get userRoleQuestionAdmin => 'Fragen-Administrator';
+
+  @override
+  String get userRoleSuperAdmin => 'Super-Administrator';
+
+  @override
+  String get userRoleUnknown => 'Unbekannt';
+
+  @override
+  String get notAuthorizedTitle => 'Nicht berechtigt';
+
+  @override
+  String get notAuthorizedMessage =>
+      'Deine aktuelle Rolle erlaubt keinen Zugriff auf diesen Bereich.';
+
+  @override
+  String get backToQuestions => 'Zurück zu den Fragen';
+
+  @override
+  String get refreshSession => 'Sitzung aktualisieren';
+
+  @override
+  String get accountLockedTitle => 'Konto gesperrt';
+
+  @override
+  String get accountLockedMessage =>
+      'Dein Konto wurde gesperrt. Bitte kontaktiere den Support, um den Zugriff wiederherzustellen.';
+
+  @override
+  String get goToLogin => 'Zur Anmeldung';
 
   @override
   String get yes => 'Ja';
@@ -771,6 +806,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get adminReviewQueue => 'Freigabewarteschlange';
 
   @override
+  String get reviewFilterLabel => 'Prüfungen nach Status filtern';
+
+  @override
+  String get reviewFilterAll => 'Alle Prüfungen';
+
+  @override
   String get adminSubmissionsEmpty => 'Es gibt keine Einreichungen zu prüfen.';
 
   @override
@@ -891,6 +932,36 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get deactivateUserFailed => 'Deaktivieren fehlgeschlagen';
+
+  @override
+  String activateUserConfirm(String username) {
+    return '$username aktivieren?';
+  }
+
+  @override
+  String deactivateUserConfirm(String username) {
+    return '$username deaktivieren? Bei geschützten Anfragen erhält der Benutzer dann Konto-sperrt-Antworten.';
+  }
+
+  @override
+  String get promoteToQuestionAdmin => 'Zum Fragen-Administrator befördern';
+
+  @override
+  String promoteUserConfirm(String username) {
+    return '$username zum Fragen-Administrator befördern?';
+  }
+
+  @override
+  String promoteUserSuccess(String username) {
+    return '$username ist jetzt Fragen-Administrator. Die neuen Berechtigungen gelten erst nach erneuter Anmeldung oder Aktualisierung der Sitzung.';
+  }
+
+  @override
+  String get promoteUserFailed => 'Befördern fehlgeschlagen';
+
+  @override
+  String get promoteUserConflict =>
+      'Dieser Benutzer kann nicht befördert werden. Die Benutzerdetails werden aktualisiert.';
 
   @override
   String get configuration => 'Konfiguration';

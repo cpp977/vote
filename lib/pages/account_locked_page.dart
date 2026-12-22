@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
+import '../l10n/app_localizations.dart';
 import '../services/navigation_service.dart';
 import '../widgets/configuration_menu.dart';
 
@@ -10,9 +11,10 @@ class AccountLockedPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Account Locked'),
+        title: Text(l10n.accountLockedTitle),
         actions: [const ConfigurationMenu()],
       ),
       body: Padding(
@@ -23,10 +25,10 @@ class AccountLockedPage extends StatelessWidget {
           children: [
             const Icon(Icons.lock_outline, size: 72, color: Colors.redAccent),
             const SizedBox(height: 16),
-            const Text(
-              'Your account has been locked. Please contact support to restore access.',
+            Text(
+              l10n.accountLockedMessage,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 18),
+              style: const TextStyle(fontSize: 18),
             ),
             const SizedBox(height: 24),
             ElevatedButton(
@@ -40,7 +42,7 @@ class AccountLockedPage extends StatelessWidget {
                 NavigationService.navigatorKey.currentState
                     ?.pushNamedAndRemoveUntil('/login', (r) => false);
               },
-              child: const Text('Go to Login'),
+              child: Text(l10n.goToLogin),
             ),
           ],
         ),

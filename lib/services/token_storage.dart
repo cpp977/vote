@@ -1,42 +1,67 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../models/auth_models.dart';
+
+class _TokenPair {
+  const _TokenPair(this.accessToken, this.refreshToken);
+
+  final String? accessToken;
+  final String? refreshToken;
+}
+
 /// Service for persisting authentication tokens and user profile data locally.
 class TokenStorage {
+  static Future<void> _mutationTail = Future<void>.value();
+
   static const String _accessTokenKey = 'access_token';
   static const String _refreshTokenKey = 'refresh_token';
+  static const String _tokenPairKey = 'token_pair';
   static const String _usernameKey = 'username';
   static const String _emailKey = 'email';
   static const String _birthYearKey = 'birth_year';
   static const String _genderKey = 'gender';
   static const String _nationalityKey = 'nationality';
   static const String _regionKey = 'region';
-  static const String _isAdminKey = 'is_admin';
+  static const String _roleKey = 'role';
+  static const String _isActiveKey = 'is_active';
+  // Removed during migration; its boolean value is never used to infer a role.
+  static const String _legacyAdminKey = 'is_admin';
   static const String _categoriesKey = 'categories';
 
-  /// Stores the access token.
+  /// Stores the access token while preserving a consistent pair snapshot.
   Future<void> setAccessToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
+    final pair = _readTokenPair(prefs);
+    final refreshToken =
+        pair?.refreshToken ?? prefs.getString(_refreshTokenKey);
     await prefs.setString(_accessTokenKey, token);
+    await _writeTokenPair(prefs, token, refreshToken);
   }
 
   /// Retrieves the stored access token, or null if not set.
   Future<String?> getAccessToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_accessTokenKey);
+    return _readTokenPair(prefs)?.accessToken ??
+        prefs.getString(_accessTokenKey);
   }
 
-  /// Stores the refresh token.
+  /// Stores the refresh token while preserving a consistent pair snapshot.
   Future<void> setRefreshToken(String token) async {
     final prefs = await SharedPreferences.getInstance();
+    final pair = _readTokenPair(prefs);
+    final accessToken = pair?.accessToken ?? prefs.getString(_accessTokenKey);
     await prefs.setString(_refreshTokenKey, token);
+    await _writeTokenPair(prefs, accessToken, token);
   }
 
   /// Retrieves the stored refresh token, or null if not set.
   Future<String?> getRefreshToken() async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getString(_refreshTokenKey);
+    return _readTokenPair(prefs)?.refreshToken ??
+        prefs.getString(_refreshTokenKey);
   }
 
   /// Stores the username of the logged-in user.
@@ -111,17 +136,119 @@ class TokenStorage {
     return prefs.getString(_regionKey);
   }
 
-  /// Stores whether the logged-in user has administrator privileges.
-  Future<void> setIsAdmin(bool isAdmin) async {
+  /// Publishes a rotated pair with one write, then updates legacy individual
+  /// keys. Readers prefer the pair, so they never observe a mixed generation.
+  Future<void> setTokenPair(AuthResponse response) async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_isAdminKey, isAdmin);
+    await _writeTokenPair(prefs, response.accessToken, response.refreshToken);
+    await prefs.setString(_accessTokenKey, response.accessToken);
+    await prefs.setString(_refreshTokenKey, response.refreshToken);
   }
 
-  /// Retrieves whether the stored user is an administrator, or `false` if not
-  /// set.
-  Future<bool> getIsAdmin() async {
+  /// Stores [response] only when [expectedRefreshToken] is still current.
+  /// The comparison and write are serialized across all storage instances.
+  Future<bool> setTokenPairIfRefreshTokenCurrent(
+    AuthResponse response,
+    String expectedRefreshToken,
+  ) {
+    return _synchronizedMutation(() async {
+      if (await getRefreshToken() != expectedRefreshToken) return false;
+      await setTokenPair(response);
+      return true;
+    });
+  }
+
+  /// Clears the session only when the expected refresh token is still current.
+  Future<bool> clearAllIfRefreshTokenCurrent(String? expectedRefreshToken) {
+    return _synchronizedMutation(() async {
+      if (await getRefreshToken() != expectedRefreshToken) return false;
+      await clearAll();
+      return true;
+    });
+  }
+
+  /// Clears the session only when the expected access token is still current.
+  Future<bool> clearAllIfAccessTokenCurrent(String? expectedAccessToken) {
+    return _synchronizedMutation(() async {
+      if (await getAccessToken() != expectedAccessToken) return false;
+      await clearAll();
+      return true;
+    });
+  }
+
+  static Future<T> _synchronizedMutation<T>(Future<T> Function() action) async {
+    final previous = _mutationTail;
+    final completer = Completer<void>();
+    _mutationTail = completer.future;
+    await previous;
+    try {
+      return await action();
+    } finally {
+      completer.complete();
+    }
+  }
+
+  _TokenPair? _readTokenPair(SharedPreferences prefs) {
+    final raw = prefs.getString(_tokenPairKey);
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map<String, dynamic>) return null;
+      final accessToken = decoded['access_token'];
+      final refreshToken = decoded['refresh_token'];
+      if (accessToken is! String? || refreshToken is! String?) return null;
+      return _TokenPair(accessToken, refreshToken);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _writeTokenPair(
+    SharedPreferences prefs,
+    String? accessToken,
+    String? refreshToken,
+  ) async {
+    await prefs.setString(
+      _tokenPairKey,
+      jsonEncode({'access_token': accessToken, 'refresh_token': refreshToken}),
+    );
+  }
+
+  /// Stores the role snapshot from the current access token.
+  Future<void> setRole(UserRole role) async {
     final prefs = await SharedPreferences.getInstance();
-    return prefs.getBool(_isAdminKey) ?? false;
+    await prefs.setString(_roleKey, role.wireName);
+    // A legacy cached profile must not survive as a second source of auth state.
+    await prefs.remove(_legacyAdminKey);
+  }
+
+  /// Retrieves a valid stored role, or `null` for missing/legacy/unknown data.
+  Future<UserRole?> getRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    final role = UserRole.tryParse(prefs.getString(_roleKey));
+    if (role == null) {
+      await prefs.remove(_roleKey);
+      await prefs.remove(_legacyAdminKey);
+    }
+    return role;
+  }
+
+  /// Stores the active-state snapshot from the current access token.
+  Future<void> setIsActive(bool isActive) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_isActiveKey, isActive);
+  }
+
+  /// Retrieves the stored active-state snapshot, if one is available.
+  Future<bool?> getIsActive() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_isActiveKey);
+  }
+
+  /// Stores both role and active-state claims from a decoded access token.
+  Future<void> setAccessTokenClaims(AccessTokenClaims claims) async {
+    await setRole(claims.role);
+    await setIsActive(claims.isActive);
   }
 
   /// Stores the available categories as a mapping of category id to name.
@@ -163,13 +290,16 @@ class TokenStorage {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_accessTokenKey);
     await prefs.remove(_refreshTokenKey);
+    await prefs.remove(_tokenPairKey);
     await prefs.remove(_usernameKey);
     await prefs.remove(_emailKey);
     await prefs.remove(_birthYearKey);
     await prefs.remove(_genderKey);
     await prefs.remove(_nationalityKey);
     await prefs.remove(_regionKey);
-    await prefs.remove(_isAdminKey);
+    await prefs.remove(_roleKey);
+    await prefs.remove(_isActiveKey);
+    await prefs.remove(_legacyAdminKey);
     await prefs.remove(_categoriesKey);
   }
 

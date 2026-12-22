@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../controllers/auth_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/auth_error_localization.dart';
+import '../l10n/user_role_localization.dart';
 import '../models/auth_models.dart';
 
 /// Dialog that shows the currently logged-in user's profile and lets them edit
@@ -187,7 +188,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (auth.isAdmin)
+                    if (auth.role != null)
                       Padding(
                         padding: const EdgeInsets.only(bottom: 12),
                         child: Chip(
@@ -195,7 +196,7 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                             Icons.admin_panel_settings,
                             size: 18,
                           ),
-                          label: Text(l10n.isAdminLabel),
+                          label: Text(userRoleLabel(l10n, auth.role)),
                         ),
                       ),
                     TextFormField(
@@ -494,12 +495,11 @@ class _UserDetailsDialogState extends State<UserDetailsDialog> {
                   nationalityText,
                 ),
                 detailRow(Icons.map_outlined, l10n.regionLabel, regionText),
-                if (auth.isAdmin)
-                  detailRow(
-                    Icons.admin_panel_settings,
-                    l10n.isAdminLabel,
-                    l10n.yes,
-                  ),
+                detailRow(
+                  Icons.admin_panel_settings,
+                  l10n.roleLabel,
+                  userRoleLabel(l10n, auth.role),
+                ),
               ],
             ),
           ),

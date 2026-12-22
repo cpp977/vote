@@ -26,8 +26,9 @@ class AppDrawer extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
-    // The review-queue entry is only shown to administrators.
-    final isAdmin = context.watch<AuthController>().isAdmin;
+    final auth = context.watch<AuthController>();
+    final canModerate = auth.canModerateQuestions;
+    final isSuperAdmin = auth.isSuperAdmin;
 
     return Drawer(
       child: Column(
@@ -69,8 +70,8 @@ class AppDrawer extends StatelessWidget {
               }
             },
           ),
-          if (isAdmin) ...[
-            const Divider(),
+          if (canModerate || isSuperAdmin) const Divider(),
+          if (canModerate)
             ListTile(
               leading: const Icon(Icons.approval_outlined),
               title: Text(l10n.adminReviewQueue),
@@ -82,6 +83,7 @@ class AppDrawer extends StatelessWidget {
                 }
               },
             ),
+          if (isSuperAdmin) ...[
             ListTile(
               leading: const Icon(Icons.people_outline),
               title: Text(l10n.adminUsers),

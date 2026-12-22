@@ -1,9 +1,40 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+// Test-only access to the in-memory store backing SharedPreferences.
+// ignore: depend_on_referenced_packages
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
+import 'package:vote/models/auth_models.dart';
 import 'package:vote/services/token_storage.dart';
+
+class _GatedTokenPairStore extends InMemorySharedPreferencesStore {
+  _GatedTokenPairStore() : super.empty();
+
+  Completer<void>? _pairWriteStarted;
+  Completer<void>? _pairWriteGate;
+
+  void gateNextPairWrite(Completer<void> started, Completer<void> gate) {
+    _pairWriteStarted = started;
+    _pairWriteGate = gate;
+  }
+
+  @override
+  Future<bool> setValue(String valueType, String key, Object value) async {
+    final result = await super.setValue(valueType, key, value);
+    final started = _pairWriteStarted;
+    final gate = _pairWriteGate;
+    if (key == 'flutter.token_pair' && started != null && gate != null) {
+      _pairWriteStarted = null;
+      _pairWriteGate = null;
+      started.complete();
+      await gate.future;
+    }
+    return result;
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -127,22 +158,165 @@ void main() {
       });
     });
 
-    group('setIsAdmin / getIsAdmin', () {
-      test('stores and retrieves the admin flag', () async {
-        await tokenStorage.setIsAdmin(true);
-        final isAdmin = await tokenStorage.getIsAdmin();
-        expect(isAdmin, isTrue);
+    group('setRole / getRole', () {
+      test('stores and retrieves every exact backend role', () async {
+        final prefs = await SharedPreferences.getInstance();
+
+        for (final role in UserRole.values) {
+          await tokenStorage.setRole(role);
+
+          expect(await tokenStorage.getRole(), role);
+          expect(prefs.getString('role'), role.wireName);
+        }
       });
 
-      test('returns false when no admin flag is stored', () async {
-        final isAdmin = await tokenStorage.getIsAdmin();
-        expect(isAdmin, isFalse);
+      test('returns null when no role is stored', () async {
+        expect(await tokenStorage.getRole(), isNull);
       });
 
-      test('returns false when explicitly set to false', () async {
-        await tokenStorage.setIsAdmin(false);
-        final isAdmin = await tokenStorage.getIsAdmin();
-        expect(isAdmin, isFalse);
+      test(
+        'removes an unknown cached role instead of granting access',
+        () async {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('role', 'administrator');
+
+          expect(await tokenStorage.getRole(), isNull);
+          expect(prefs.containsKey('role'), isFalse);
+        },
+      );
+
+      test('does not infer a role from a legacy admin flag', () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('is_admin', true);
+
+        expect(await tokenStorage.getRole(), isNull);
+        expect(prefs.containsKey('is_admin'), isFalse);
+      });
+
+      test('setRole removes a legacy admin flag during migration', () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('is_admin', true);
+
+        await tokenStorage.setRole(UserRole.superAdmin);
+
+        expect(await tokenStorage.getRole(), UserRole.superAdmin);
+        expect(prefs.containsKey('is_admin'), isFalse);
+      });
+    });
+
+    group('setIsActive / getIsActive', () {
+      test('stores and retrieves the active-state snapshot', () async {
+        await tokenStorage.setIsActive(false);
+        expect(await tokenStorage.getIsActive(), isFalse);
+
+        await tokenStorage.setIsActive(true);
+        expect(await tokenStorage.getIsActive(), isTrue);
+      });
+
+      test('returns null when no active-state snapshot is stored', () async {
+        expect(await tokenStorage.getIsActive(), isNull);
+      });
+    });
+
+    group('setAccessTokenClaims', () {
+      test('stores both role and active-state claims', () async {
+        const claims = AccessTokenClaims(
+          sub: 'user-id',
+          username: 'testuser',
+          role: UserRole.questionAdmin,
+          isActive: false,
+          type: 'access',
+          exp: 2000000000,
+        );
+
+        await tokenStorage.setAccessTokenClaims(claims);
+
+        expect(await tokenStorage.getRole(), UserRole.questionAdmin);
+        expect(await tokenStorage.getIsActive(), isFalse);
+      });
+    });
+
+    group('setTokenPair', () {
+      test('replaces both tokens during rotation', () async {
+        await tokenStorage.setAccessToken('old-access');
+        await tokenStorage.setRefreshToken('old-refresh');
+
+        await tokenStorage.setTokenPair(
+          const AuthResponse(
+            accessToken: 'new-access',
+            refreshToken: 'new-refresh',
+          ),
+        );
+
+        expect(await tokenStorage.getAccessToken(), 'new-access');
+        expect(await tokenStorage.getRefreshToken(), 'new-refresh');
+      });
+
+      test('readers see one whole generation between rotation writes', () async {
+        final store = _GatedTokenPairStore();
+        SharedPreferencesStorePlatform.instance = store;
+        await tokenStorage.setTokenPair(
+          const AuthResponse(
+            accessToken: 'old-access',
+            refreshToken: 'old-refresh',
+          ),
+        );
+        final prefs = await SharedPreferences.getInstance();
+        final pairWriteStarted = Completer<void>();
+        final pairWriteGate = Completer<void>();
+        store.gateNextPairWrite(pairWriteStarted, pairWriteGate);
+
+        final rotation = tokenStorage.setTokenPair(
+          const AuthResponse(
+            accessToken: 'new-access',
+            refreshToken: 'new-refresh',
+          ),
+        );
+        try {
+          await pairWriteStarted.future.timeout(const Duration(seconds: 5));
+
+          // The pair JSON is already new while both legacy copies are old.
+          // This is the intermediate state in which mixed reads used to occur.
+          expect(prefs.getString('access_token'), 'old-access');
+          expect(prefs.getString('refresh_token'), 'old-refresh');
+          expect(jsonDecode(prefs.getString('token_pair')!), <String, dynamic>{
+            'access_token': 'new-access',
+            'refresh_token': 'new-refresh',
+          });
+          expect(await tokenStorage.getAccessToken(), 'new-access');
+          expect(await tokenStorage.getRefreshToken(), 'new-refresh');
+        } finally {
+          if (!pairWriteGate.isCompleted) pairWriteGate.complete();
+          await rotation;
+        }
+
+        expect(prefs.getString('access_token'), 'new-access');
+        expect(prefs.getString('refresh_token'), 'new-refresh');
+        expect(await tokenStorage.getAccessToken(), 'new-access');
+        expect(await tokenStorage.getRefreshToken(), 'new-refresh');
+      });
+
+      test('legacy individual accessors preserve the paired token', () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('access_token', 'legacy-access');
+        await prefs.setString('refresh_token', 'legacy-refresh');
+
+        expect(await tokenStorage.getAccessToken(), 'legacy-access');
+        expect(await tokenStorage.getRefreshToken(), 'legacy-refresh');
+
+        await tokenStorage.setAccessToken('updated-access');
+        expect(await tokenStorage.getAccessToken(), 'updated-access');
+        expect(await tokenStorage.getRefreshToken(), 'legacy-refresh');
+
+        await tokenStorage.setRefreshToken('updated-refresh');
+        expect(await tokenStorage.getAccessToken(), 'updated-access');
+        expect(await tokenStorage.getRefreshToken(), 'updated-refresh');
+        expect(prefs.getString('access_token'), 'updated-access');
+        expect(prefs.getString('refresh_token'), 'updated-refresh');
+        expect(jsonDecode(prefs.getString('token_pair')!), <String, dynamic>{
+          'access_token': 'updated-access',
+          'refresh_token': 'updated-refresh',
+        });
       });
     });
 
@@ -207,8 +381,11 @@ void main() {
         await tokenStorage.setGender('f');
         await tokenStorage.setNationality('US');
         await tokenStorage.setRegion('CA');
-        await tokenStorage.setIsAdmin(true);
+        await tokenStorage.setRole(UserRole.superAdmin);
+        await tokenStorage.setIsActive(false);
         await tokenStorage.setCategories({1: 'Test'});
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setBool('is_admin', true);
 
         await tokenStorage.clearAll();
 
@@ -220,8 +397,26 @@ void main() {
         expect(await tokenStorage.getGender(), isNull);
         expect(await tokenStorage.getNationality(), isNull);
         expect(await tokenStorage.getRegion(), isNull);
-        expect(await tokenStorage.getIsAdmin(), isFalse);
+        expect(await tokenStorage.getRole(), isNull);
+        expect(await tokenStorage.getIsActive(), isNull);
+        expect(prefs.containsKey('is_admin'), isFalse);
         expect(await tokenStorage.getCategories(), isEmpty);
+      });
+
+      test('removes the pair snapshot and its legacy copies', () async {
+        await tokenStorage.setTokenPair(
+          const AuthResponse(accessToken: 'access', refreshToken: 'refresh'),
+        );
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.containsKey('token_pair'), isTrue);
+
+        await tokenStorage.clearAll();
+
+        expect(prefs.containsKey('token_pair'), isFalse);
+        expect(prefs.containsKey('access_token'), isFalse);
+        expect(prefs.containsKey('refresh_token'), isFalse);
+        expect(await tokenStorage.getAccessToken(), isNull);
+        expect(await tokenStorage.getRefreshToken(), isNull);
       });
     });
 
@@ -255,6 +450,8 @@ void main() {
       test('data persists across TokenStorage instances', () async {
         await tokenStorage.setAccessToken('persistent-token');
         await tokenStorage.setUsername('persistent-user');
+        await tokenStorage.setRole(UserRole.questionAdmin);
+        await tokenStorage.setIsActive(false);
         await tokenStorage.setCategories({42: 'Answer'});
 
         // Create a new instance
@@ -262,6 +459,8 @@ void main() {
 
         expect(await newStorage.getAccessToken(), 'persistent-token');
         expect(await newStorage.getUsername(), 'persistent-user');
+        expect(await newStorage.getRole(), UserRole.questionAdmin);
+        expect(await newStorage.getIsActive(), isFalse);
         expect(await newStorage.getCategories(), {42: 'Answer'});
       });
     });
