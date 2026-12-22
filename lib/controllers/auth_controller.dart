@@ -749,7 +749,6 @@ class AuthController extends ChangeNotifier {
 
     try {
       final accessToken = await _tokenStorage.getAccessToken();
-      debugPrint('AuthController.deleteAccount: accessToken=$accessToken');
 
       if (accessToken == null) {
         _setError(const AuthError('deleteAccountFailed', 'Not authenticated'));
