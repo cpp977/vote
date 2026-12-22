@@ -215,6 +215,8 @@ class _MyHomePageState extends State<MyHomePage> {
         body: jsonEncode(body),
       );
 
+      if (!mounted) return;
+
       if (response.statusCode == 200) {
         // The backend returns the JSON literal `null` (HTTP 200) for an empty
         // result set, so guard against a null body here.
@@ -243,9 +245,7 @@ class _MyHomePageState extends State<MyHomePage> {
           _isLoading = false;
           _isLoadingMore = false;
         });
-        if (mounted) {
-          context.read<AuthController>().logout(showLoginPage: true);
-        }
+        context.read<AuthController>().logout(showLoginPage: true);
       } else {
         setState(() {
           _errorMessage = l10n.serverError;
@@ -256,11 +256,13 @@ class _MyHomePageState extends State<MyHomePage> {
     } catch (e, stackTrace) {
       debugPrint('Error fetching questions: $e');
       debugPrint('Stack trace: $stackTrace');
-      setState(() {
-        _errorMessage = localizedError(l10n, e);
-        _isLoading = false;
-        _isLoadingMore = false;
-      });
+      if (mounted) {
+        setState(() {
+          _errorMessage = localizedError(l10n, e);
+          _isLoading = false;
+          _isLoadingMore = false;
+        });
+      }
     } finally {
       _isFetching = false;
       // A language change arrived while this fetch was running; refetch now
