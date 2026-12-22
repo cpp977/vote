@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+
+import 'package:vote/models/auth_models.dart';
 import 'package:vote/models/special_category.dart';
 import 'package:vote/services/admin_service.dart';
 import 'package:vote/services/auth_middleware.dart';
@@ -94,7 +96,14 @@ const _testUser = <String, dynamic>{
   'birth_year': 1990,
   'gender': 'f',
   'nationality': 'US',
-  'is_admin': false,
+  'role': 'user',
+  'is_active': true,
+};
+
+const _testAdminUserListItem = <String, dynamic>{
+  'id': 'a1b2c3d4-e5f6-7890-abcd-ef1234567890',
+  'username': 'testuser',
+  'role': 'user',
   'is_active': true,
 };
 
@@ -256,7 +265,7 @@ void main() {
       );
     });
 
-    test('throws AdminException on 403', () async {
+    test('preserves AdminException status on 403', () async {
       final middleware = _CapturingAuthMiddleware(
         statusCode: 403,
         responseBody: {'error': 'Forbidden'},
@@ -266,7 +275,7 @@ void main() {
       await expectLater(
         service.getSubmissions(),
         throwsA(
-          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 401),
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 403),
         ),
       );
     });
@@ -290,11 +299,17 @@ void main() {
   });
 
   group('AdminService.getUsers', () {
-    test('returns list of users on 200', () async {
+    test('parses the limited AdminUserListItem fields on 200', () async {
       final middleware = _CapturingAuthMiddleware(
         responseBody: [
-          _testUser,
-          {..._testUser, 'id': '2', 'username': 'user2'},
+          _testAdminUserListItem,
+          {
+            ..._testAdminUserListItem,
+            'id': '2',
+            'username': 'user2',
+            'role': 'question_admin',
+            'is_active': false,
+          },
         ],
       );
       final service = AdminService(authMiddleware: middleware);
@@ -302,8 +317,14 @@ void main() {
       final users = await service.getUsers();
 
       expect(users, hasLength(2));
+      expect(users[0].id, _testAdminUserListItem['id']);
       expect(users[0].username, 'testuser');
+      expect(users[0].role, UserRole.user);
+      expect(users[0].isActive, isTrue);
+      expect(users[1].id, '2');
       expect(users[1].username, 'user2');
+      expect(users[1].role, UserRole.questionAdmin);
+      expect(users[1].isActive, isFalse);
       expect(middleware.requests, hasLength(1));
       expect(middleware.requests.single.method, 'GET');
       expect(middleware.requests.single.url, endsWith('/admin/users'));
@@ -320,6 +341,21 @@ void main() {
         service.getUsers(),
         throwsA(
           isA<AdminException>().having((e) => e.statusCode, 'statusCode', 401),
+        ),
+      );
+    });
+
+    test('preserves AdminException status on 403', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 403,
+        responseBody: {'error': 'Forbidden'},
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.getUsers(),
+        throwsA(
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 403),
         ),
       );
     });
@@ -440,6 +476,85 @@ void main() {
         service.deactivateUser('nonexistent'),
         throwsA(
           isA<AdminException>().having((e) => e.statusCode, 'statusCode', 404),
+        ),
+      );
+    });
+  });
+
+  group('AdminService.promoteToQuestionAdmin', () {
+    test('posts without a body and parses the promotion response', () async {
+      const userId = 'a1b2c3d4-e5f6-7890-abcd-ef1234567890';
+      final middleware = _CapturingAuthMiddleware(
+        responseBody: <String, dynamic>{
+          'id': userId,
+          'username': 'testuser',
+          'role': 'question_admin',
+          'message': 'User promoted to question admin',
+        },
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      final promotion = await service.promoteToQuestionAdmin(userId);
+
+      final request = middleware.requests.single;
+      expect(request.method, 'POST');
+      expect(request.url, endsWith('/admin/users/$userId/question-admin'));
+      expect(request.body, isNull);
+      expect(promotion.id, userId);
+      expect(promotion.username, 'testuser');
+      expect(promotion.role, UserRole.questionAdmin);
+      expect(promotion.message, 'User promoted to question admin');
+    });
+
+    test('preserves AdminException status on 403', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 403,
+        responseBody: {'error': 'Super admin role required'},
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.promoteToQuestionAdmin('user-id'),
+        throwsA(
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 403),
+        ),
+      );
+    });
+
+    test('reports an unknown target as 404', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 404,
+        responseBody: {'error': 'User not found'},
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.promoteToQuestionAdmin('missing-user'),
+        throwsA(
+          isA<AdminException>()
+              .having((e) => e.statusCode, 'statusCode', 404)
+              .having((e) => e.message, 'message', 'Not found'),
+        ),
+      );
+    });
+
+    test('preserves a super-admin target conflict as 409', () async {
+      final middleware = _CapturingAuthMiddleware(
+        statusCode: 409,
+        responseBody: {'error': 'Super admins cannot be changed'},
+      );
+      final service = AdminService(authMiddleware: middleware);
+
+      await expectLater(
+        service.promoteToQuestionAdmin('super-admin-id'),
+        throwsA(
+          isA<AdminException>()
+              .having((e) => e.statusCode, 'statusCode', 409)
+              .having(
+                (e) => e.message,
+                'message',
+                'Super admins cannot be changed',
+              ),
         ),
       );
     });
@@ -625,7 +740,7 @@ void main() {
       );
     });
 
-    test('throws AdminException on 403', () async {
+    test('preserves AdminException status on 403', () async {
       final middleware = _CapturingAuthMiddleware(
         statusCode: 403,
         responseBody: {'error': 'Admin privileges required'},
@@ -635,7 +750,7 @@ void main() {
       await expectLater(
         service.getAnswerSubmissions(),
         throwsA(
-          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 401),
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 403),
         ),
       );
     });
@@ -763,14 +878,14 @@ void main() {
       },
     );
 
-    test('reports an unauthorized answer as 401', () async {
+    test('preserves a forbidden answer as 403', () async {
       final middleware = _CapturingAuthMiddleware(statusCode: 403);
       final service = AdminService(authMiddleware: middleware);
 
       await expectLater(
         service.getMaintenanceWindows(),
         throwsA(
-          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 401),
+          isA<AdminException>().having((e) => e.statusCode, 'statusCode', 403),
         ),
       );
     });

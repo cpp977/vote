@@ -1,17 +1,19 @@
 import 'dart:convert';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vote/controllers/auth_controller.dart';
 import 'package:vote/controllers/configuration_controller.dart';
 import 'package:vote/l10n/app_localizations.dart';
+import 'package:vote/models/auth_models.dart';
 import 'package:vote/models/special_category.dart';
 import 'package:vote/models/submission_models.dart';
 import 'package:vote/pages/admin_submission_detail_page.dart';
+import 'package:vote/pages/not_authorized_page.dart';
 import 'package:vote/services/admin_service.dart';
 import 'package:vote/services/auth_middleware.dart';
 
@@ -45,6 +47,20 @@ Submission _approvedSubmission() {
   });
 }
 
+/// The current queue entry returned after another reviewer changes a submission.
+Submission _refreshedSubmission() {
+  return Submission.fromJson(<String, dynamic>{
+    'id': 7,
+    'text': 'Updated question?',
+    'category_id': 2,
+    'language': 'en',
+    'min_age': 21,
+    'created_at': '2026-08-24T10:00:00Z',
+    'submission_status': 'pending',
+    'answer_options': <dynamic>[],
+  });
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -53,6 +69,70 @@ void main() {
   });
 
   group('AdminSubmissionDetailPage', () {
+    testWidgets('regular user is not authorized and does not fetch answers', (
+      tester,
+    ) async {
+      final _AnswersMiddleware middleware = _AnswersMiddleware();
+
+      await _pumpPage(
+        tester,
+        auth: _CategoriesAuthController(role: UserRole.user),
+        answersMiddleware: middleware,
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsOneWidget);
+      expect(find.text('Who is going to win?'), findsNothing);
+      expect(middleware.answerRequests, 0);
+    });
+
+    testWidgets('missing role is not authorized and does not fetch answers', (
+      tester,
+    ) async {
+      final _AnswersMiddleware middleware = _AnswersMiddleware();
+
+      await _pumpPage(
+        tester,
+        auth: _CategoriesAuthController(role: null),
+        answersMiddleware: middleware,
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsOneWidget);
+      expect(find.text('Who is going to win?'), findsNothing);
+      expect(middleware.answerRequests, 0);
+    });
+
+    testWidgets('question_admin is allowed to review a submission', (
+      tester,
+    ) async {
+      final _AnswersMiddleware middleware = _AnswersMiddleware();
+
+      await _pumpPage(
+        tester,
+        auth: _CategoriesAuthController(role: UserRole.questionAdmin),
+        answersMiddleware: middleware,
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsNothing);
+      expect(find.text('Who is going to win?'), findsOneWidget);
+      expect(middleware.answerRequests, 1);
+    });
+
+    testWidgets('super_admin is allowed to review a submission', (
+      tester,
+    ) async {
+      final _AnswersMiddleware middleware = _AnswersMiddleware();
+
+      await _pumpPage(
+        tester,
+        auth: _CategoriesAuthController(role: UserRole.superAdmin),
+        answersMiddleware: middleware,
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsNothing);
+      expect(find.text('Who is going to win?'), findsOneWidget);
+      expect(middleware.answerRequests, 1);
+    });
+
     testWidgets('shows a submission that has no category as uncategorized', (
       tester,
     ) async {
@@ -181,6 +261,41 @@ void main() {
       );
     });
 
+    testWidgets('refreshes the submission and answers after a conflict', (
+      tester,
+    ) async {
+      final _AnswersMiddleware middleware = _AnswersMiddleware(
+        answers: <String>['Original answer'],
+        subsequentAnswers: <String>['Refreshed A', 'Refreshed B'],
+      );
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        approveFailure: const AdminException('Review conflict', 409),
+        answersMiddleware: middleware,
+      );
+      admin.refreshedSubmission = _refreshedSubmission();
+
+      await pickCategory(tester, 'General');
+      await enterAnswerOption(tester, 'Additional answer');
+      await scrollToApprove(tester);
+      await tester.tap(find.text('Approve'));
+      await tester.pumpAndSettle();
+
+      expect(admin.submissionRefreshes, 1);
+      expect(middleware.answerRequests, 2);
+      expect(find.text('Updated question?'), findsOneWidget);
+      expect(find.text('Who is going to win?'), findsNothing);
+      expect(find.text('Sports'), findsWidgets);
+      expect(find.text('Minimum age (optional): 21'), findsOneWidget);
+      expect(find.text('Original answer'), findsNothing);
+      expect(find.text('Refreshed A'), findsOneWidget);
+      expect(find.text('Refreshed B'), findsOneWidget);
+      expect(
+        find.text('The submitter already provided enough answer options.'),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('rejects the submission', (tester) async {
       final _FakeAdminService admin = await _pumpPage(tester);
 
@@ -210,13 +325,40 @@ void main() {
       );
     });
 
-    testWidgets('logs the user out when the answers are unauthorized', (
+    testWidgets(
+      'forbidden review shows not authorized without a refresh loop',
+      (tester) async {
+        final _CategoriesAuthController auth = _CategoriesAuthController();
+        final _AnswersMiddleware middleware = _AnswersMiddleware();
+        final _FakeAdminService admin = await _pumpPage(
+          tester,
+          rejectFailure: const AdminException('Forbidden', 403),
+          auth: auth,
+          answersMiddleware: middleware,
+        );
+
+        await scrollToApprove(tester);
+        await tester.tap(find.text('Reject'));
+        await tester.pumpAndSettle();
+        await tester.pump();
+
+        expect(find.byType(NotAuthorizedPage), findsOneWidget);
+        expect(auth.logoutCalls, 0);
+        expect(auth.refreshCalls, 0);
+        expect(auth.showLoginPage, isFalse);
+        expect(admin.submissionRefreshes, 0);
+        expect(middleware.answerRequests, 1);
+      },
+    );
+
+    testWidgets('requests logout when the answers are unauthorized', (
       tester,
     ) async {
-      final AuthController auth = _CategoriesAuthController();
+      final _CategoriesAuthController auth = _CategoriesAuthController();
 
       await _pumpPage(tester, answersStatus: 401, auth: auth);
 
+      expect(auth.logoutCalls, 1);
       expect(auth.showLoginPage, isTrue);
     });
 
@@ -242,9 +384,10 @@ void main() {
 ///
 /// [answers] are returned by the answers endpoint; when non-empty the
 /// submission is treated as already carrying answer options. [answersStatus]
-/// and [answersThrow] stand in for the other answer-endpoint outcomes, and
-/// [approveFailure] is thrown by the fake approval. [auth] can be supplied so
-/// the caller can inspect it.
+/// and [answersThrow] stand in for the other answer-endpoint outcomes.
+/// [approveFailure] and [rejectFailure] are thrown by the fake review actions.
+/// [auth] and [answersMiddleware] can be supplied so the caller can inspect
+/// authentication and requests.
 Future<_FakeAdminService> _pumpPage(
   WidgetTester tester, {
   Submission? submission,
@@ -252,10 +395,13 @@ Future<_FakeAdminService> _pumpPage(
   int answersStatus = 404,
   bool answersThrow = false,
   AdminException? approveFailure,
+  AdminException? rejectFailure,
   AuthController? auth,
+  _AnswersMiddleware? answersMiddleware,
 }) async {
   final _FakeAdminService admin = _FakeAdminService(
     approveFailure: approveFailure,
+    rejectFailure: rejectFailure,
   );
   final AuthController controller = auth ?? _CategoriesAuthController();
 
@@ -274,11 +420,13 @@ Future<_FakeAdminService> _pumpPage(
         home: AdminSubmissionDetailPage(
           submission: submission ?? _incompleteSubmission(),
           adminService: admin,
-          authMiddleware: _AnswersMiddleware(
-            answers: answers,
-            status: answersStatus,
-            throws: answersThrow,
-          ),
+          authMiddleware:
+              answersMiddleware ??
+              _AnswersMiddleware(
+                answers: answers,
+                status: answersStatus,
+                throws: answersThrow,
+              ),
         ),
       ),
     ),
@@ -343,40 +491,81 @@ Future<void> enterAnswerOption(WidgetTester tester, String text) async {
   await enterAnswerOptions(tester, <String>[text]);
 }
 
-/// [AuthController] exposing the category list without a backend.
+/// [AuthController] with an explicit role and no backend session.
 class _CategoriesAuthController extends AuthController {
+  _CategoriesAuthController({this.role = UserRole.questionAdmin});
+
+  @override
+  final UserRole? role;
+  bool _showLoginPage = false;
+
+  int logoutCalls = 0;
+  int refreshCalls = 0;
+
   @override
   Map<int, String> get categories => <int, String>{1: 'General', 2: 'Sports'};
+
+  @override
+  bool get isAuthenticated => true;
+
+  @override
+  bool get showLoginPage => _showLoginPage;
+
+  @override
+  bool get canModerateQuestions =>
+      role == UserRole.questionAdmin || role == UserRole.superAdmin;
+
+  @override
+  Future<void> logout({bool showLoginPage = false}) async {
+    logoutCalls++;
+    _showLoginPage = showLoginPage;
+  }
+
+  @override
+  Future<bool> refreshSession() async {
+    refreshCalls++;
+    return false;
+  }
 }
 
 /// [AuthMiddleware] answering the answers endpoint of the submission.
 class _AnswersMiddleware extends AuthMiddleware {
   _AnswersMiddleware({
-    required this.answers,
+    this.answers = const <String>[],
+    this.subsequentAnswers,
     this.status = 404,
     this.throws = false,
   });
 
   final List<String> answers;
 
-  /// Status returned for the answers endpoint; `200` when [answers] is set.
+  /// Answers returned after the first request, used to verify a refresh.
+  final List<String>? subsequentAnswers;
+
+  /// Status returned for the answers endpoint; `200` when answers are set.
   final int status;
 
   /// Whether the request fails instead of returning a response.
   final bool throws;
 
+  int answerRequests = 0;
+
   @override
   Future<http.Response> get(String url, {Map<String, String>? headers}) async {
-    if (throws) throw Exception('no route to host');
     if (!url.contains('/answers')) {
       return http.Response('{}', 404);
     }
-    if (answers.isEmpty) {
+    answerRequests++;
+    if (throws) throw Exception('no route to host');
+    final List<String> currentAnswers = answerRequests > 1
+        ? subsequentAnswers ?? answers
+        : answers;
+    if (currentAnswers.isEmpty) {
       return http.Response('{}', status);
     }
     return http.Response(
       jsonEncode(
-        answers
+        currentAnswers
             .asMap()
             .entries
             .map(
@@ -395,13 +584,25 @@ class _AnswersMiddleware extends AuthMiddleware {
 
 /// [AdminService] recording the approvals and rejections it receives.
 class _FakeAdminService extends AdminService {
-  _FakeAdminService({this.approveFailure});
+  _FakeAdminService({this.approveFailure, this.rejectFailure});
 
   /// Thrown by [approveQuestion] instead of returning the approved submission.
   final AdminException? approveFailure;
 
+  /// Thrown by [rejectQuestion] instead of returning the rejected submission.
+  final AdminException? rejectFailure;
+
   final List<_Approval> approvals = <_Approval>[];
   int rejections = 0;
+  int submissionRefreshes = 0;
+  Submission? refreshedSubmission;
+
+  @override
+  Future<List<Submission>> getSubmissions() async {
+    submissionRefreshes++;
+    final Submission? current = refreshedSubmission;
+    return current == null ? <Submission>[] : <Submission>[current];
+  }
 
   @override
   Future<Submission> approveQuestion(
@@ -435,6 +636,8 @@ class _FakeAdminService extends AdminService {
   @override
   Future<Submission> rejectQuestion(int id) async {
     rejections++;
+    final AdminException? failure = rejectFailure;
+    if (failure != null) throw failure;
     return Submission.fromJson(<String, dynamic>{
       'id': id,
       'text': 'Who is going to win?',

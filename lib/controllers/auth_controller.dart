@@ -1,10 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import '../controllers/configuration_controller.dart';
+import '../controllers/maintenance_controller.dart';
 import '../models/auth_models.dart';
 import '../l10n/auth_error_localization.dart';
 import '../services/auth_service.dart';
+import '../services/auth_session_events.dart';
 import '../services/token_storage.dart';
 import '../utils/error_handler.dart';
+
+export '../services/auth_session_events.dart' show AuthRefreshResult;
 
 /// Controller for managing authentication state.
 ///
@@ -12,7 +18,11 @@ import '../utils/error_handler.dart';
 class AuthController extends ChangeNotifier {
   final AuthService _authService;
   final TokenStorage _tokenStorage;
+  final MaintenanceController? maintenanceController;
+  late final StreamSubscription<AuthSessionEvent> _sessionSubscription;
 
+  bool _restoreAfterMaintenance = false;
+  bool _restorationRetryPending = false;
   bool _isAuthenticated = false;
   bool _isLoading = false;
   bool _showLoginPage = false;
@@ -23,14 +33,54 @@ class AuthController extends ChangeNotifier {
   String? _gender;
   String? _nationality;
   String? _region;
-  bool _isAdmin = false;
+  UserRole? _role;
+  bool _isActive = true;
+  bool _isAccountLocked = false;
   Map<int, String> _categories = {};
   List<Country> _countries = [];
   List<Region> _regions = [];
 
-  AuthController({AuthService? authService, TokenStorage? tokenStorage})
-    : _authService = authService ?? AuthService(),
-      _tokenStorage = tokenStorage ?? TokenStorage();
+  AuthController({
+    AuthService? authService,
+    TokenStorage? tokenStorage,
+    this.maintenanceController,
+  }) : _authService = authService ?? AuthService(),
+       _tokenStorage = tokenStorage ?? TokenStorage() {
+    _sessionSubscription = AuthSessionEvents.stream.listen(_onSessionEvent);
+    maintenanceController?.addListener(_handleMaintenanceChanged);
+  }
+
+  void _handleMaintenanceChanged() {
+    if (!_restoreAfterMaintenance ||
+        maintenanceController?.status != MaintenanceStatus.off) {
+      return;
+    }
+    if (_isLoading) {
+      _restorationRetryPending = true;
+      return;
+    }
+    unawaited(checkAuthStatus());
+  }
+
+  void _onSessionEvent(AuthSessionEvent event) {
+    switch (event.type) {
+      case AuthSessionEventType.changed:
+        unawaited(syncSessionFromStorage());
+      case AuthSessionEventType.locked:
+        _markAccountLocked();
+      case AuthSessionEventType.cleared:
+        _clearAuthenticationState();
+        _showLoginPage = true;
+        notifyListeners();
+    }
+  }
+
+  @override
+  void dispose() {
+    maintenanceController?.removeListener(_handleMaintenanceChanged);
+    _sessionSubscription.cancel();
+    super.dispose();
+  }
 
   /// Whether a user is currently authenticated.
   bool get isAuthenticated => _isAuthenticated;
@@ -64,8 +114,24 @@ class AuthController extends ChangeNotifier {
   /// The region of the currently logged-in user.
   String? get region => _region;
 
-  /// Whether the currently logged-in user has administrator privileges.
-  bool get isAdmin => _isAdmin;
+  /// The role snapshot carried by the current access token.
+  ///
+  /// A null role fails closed and never grants administrative navigation.
+  UserRole? get role => _role;
+
+  /// The active-state snapshot carried by the current access token.
+  bool get isActive => _isActive;
+
+  /// Whether the backend or token identified the account as inactive.
+  bool get isAccountLocked => _isAccountLocked;
+
+  /// Whether the current token may access question/answer moderation.
+  bool get canModerateQuestions =>
+      !_isAccountLocked &&
+      (_role == UserRole.questionAdmin || _role == UserRole.superAdmin);
+
+  /// Whether the current token may access user and maintenance administration.
+  bool get isSuperAdmin => !_isAccountLocked && _role == UserRole.superAdmin;
 
   /// The available question categories as a mapping of category id to name.
   Map<int, String> get categories => _categories;
@@ -76,39 +142,243 @@ class AuthController extends ChangeNotifier {
   /// The list of available regions for region selection.
   List<Region> get regions => _regions;
 
-  /// Checks if the user has valid stored tokens.
-  /// Should be called on app startup.
+  /// Restores a session from valid token claims, refreshing legacy or expired
+  /// access tokens before any administrative state is exposed.
   Future<void> checkAuthStatus() async {
     _setLoading(true);
     _showLoginPage = false;
+    _restoreAfterMaintenance = false;
+    _restorationRetryPending = false;
     try {
-      final hasTokens = await _tokenStorage.hasTokens();
-      if (hasTokens) {
-        _username = await _tokenStorage.getUsername();
-        _email = await _tokenStorage.getEmail();
-        _birthYear = await _tokenStorage.getBirthYear();
-        _gender = await _tokenStorage.getGender();
-        _nationality = await _tokenStorage.getNationality();
-        _region = await _tokenStorage.getRegion();
-        _isAdmin = await _tokenStorage.getIsAdmin();
+      if (await _tokenStorage.hasTokens()) {
+        await _restoreCachedProfile();
         _categories = await _tokenStorage.getCategories();
-        _isAuthenticated = true;
+        final result = await _restoreSessionFromTokens();
+        switch (result) {
+          case AuthRefreshResult.success:
+            break;
+          case AuthRefreshResult.invalidSession:
+            await _tokenStorage.clearAll();
+            _clearAuthenticationState();
+          case AuthRefreshResult.retryable:
+            // Transport failures are not authentication failures.
+            _clearAuthenticationState();
+          case AuthRefreshResult.maintenance:
+            // Keep tokens and automatically restore when maintenance ends.
+            _restoreAfterMaintenance = true;
+            _clearAuthenticationState();
+          case AuthRefreshResult.accountLocked:
+            _markAccountLocked();
+        }
       } else {
-        _isAuthenticated = false;
+        await _tokenStorage.clearAll();
+        _clearAuthenticationState();
       }
 
-      // Load countries and regions (public endpoints)
+      // Public data remains available when restoration fails or no session exists.
       await _loadCountriesAndRegions();
-
-      // Categories are public — fetch them regardless of auth state so
-      // the category filter is available on the home page even without
-      // a login.
       await reloadCategories(ConfigurationController.currentLanguageCode);
     } catch (_) {
-      _isAuthenticated = false;
+      await _tokenStorage.clearAll();
+      _clearAuthenticationState();
     } finally {
       _setLoading(false);
+      if (_restorationRetryPending) {
+        _restorationRetryPending = false;
+        unawaited(checkAuthStatus());
+      }
     }
+  }
+
+  /// Restores the access-token snapshot and cached non-authorization profile.
+  Future<AuthRefreshResult> _restoreSessionFromTokens() async {
+    final accessToken = await _tokenStorage.getAccessToken();
+    if (accessToken == null) return AuthRefreshResult.invalidSession;
+
+    var claims = AccessTokenClaims.tryFromJwt(accessToken);
+    if (claims == null || claims.isExpired()) {
+      // Legacy tokens have no role claim and must never be interpreted through
+      // their old administration boolean.
+      final result = await refreshSessionWithStatus();
+      if (result != AuthRefreshResult.success) return result;
+      final refreshedToken = await _tokenStorage.getAccessToken();
+      claims = refreshedToken == null
+          ? null
+          : AccessTokenClaims.tryFromJwt(refreshedToken);
+    }
+    if (claims == null || claims.isExpired()) {
+      return AuthRefreshResult.invalidSession;
+    }
+
+    _applyClaims(claims);
+    await _tokenStorage.setAccessTokenClaims(claims);
+    _isAuthenticated = true;
+    _isAccountLocked = !claims.isActive;
+    notifyListeners();
+    return AuthRefreshResult.success;
+  }
+
+  /// Refreshes both tokens. A successful refresh can still contain an inactive
+  /// token, so callers must also check [isAccountLocked] before retrying.
+  Future<bool> refreshSession() async {
+    final result = await refreshSessionWithStatus();
+    return result == AuthRefreshResult.success;
+  }
+
+  /// Refreshes with explicit failure semantics and generation-safe cleanup.
+  Future<AuthRefreshResult> refreshSessionWithStatus() {
+    return AuthRefreshCoordinator.run(_performRefresh);
+  }
+
+  Future<AuthRefreshResult> _performRefresh() async {
+    String? refreshToken;
+    try {
+      refreshToken = await _tokenStorage.getRefreshToken();
+      if (refreshToken == null) {
+        await _invalidateSession();
+        return AuthRefreshResult.invalidSession;
+      }
+      final response = await _authService.refresh(
+        RefreshRequest(refreshToken: refreshToken),
+      );
+
+      // Another request may have rotated the pair while this call was away.
+      if (await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _storedSessionResult();
+      }
+      final claims = AccessTokenClaims.tryFromJwt(response.accessToken);
+      if (claims == null || claims.isExpired()) {
+        if (!await _clearSessionGeneration(refreshToken)) {
+          return await _storedSessionResult();
+        }
+        return AuthRefreshResult.invalidSession;
+      }
+
+      final stored = await _tokenStorage.setTokenPairIfRefreshTokenCurrent(
+        response,
+        refreshToken,
+      );
+      if (!stored) return await _storedSessionResult();
+      await _tokenStorage.setAccessTokenClaims(claims);
+      _applyClaims(claims);
+      _isAuthenticated = true;
+      _isAccountLocked = !claims.isActive;
+      _showLoginPage = false;
+      notifyListeners();
+      return AuthRefreshResult.success;
+    } on ApiException catch (e) {
+      if (refreshToken != null &&
+          await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _storedSessionResult();
+      }
+      if (e.statusCode == 423) {
+        if (refreshToken != null &&
+            !await _clearSessionGeneration(refreshToken)) {
+          return await _storedSessionResult();
+        }
+        _markAccountLocked();
+        return AuthRefreshResult.accountLocked;
+      }
+      if (e.statusCode == 400 || e.statusCode == 401 || e.statusCode == 403) {
+        if (refreshToken != null &&
+            !await _clearSessionGeneration(refreshToken)) {
+          return await _storedSessionResult();
+        }
+        return AuthRefreshResult.invalidSession;
+      }
+      // Maintenance and transport failures must never erase the session.
+      if (e.statusCode == MaintenanceController.serviceUnavailableStatus) {
+        return AuthRefreshResult.maintenance;
+      }
+      return AuthRefreshResult.retryable;
+    } catch (_) {
+      if (refreshToken != null &&
+          await _tokenStorage.getRefreshToken() != refreshToken) {
+        return await _storedSessionResult();
+      }
+      return AuthRefreshResult.retryable;
+    }
+  }
+
+  /// Applies a token pair installed by a concurrent refresh.
+  Future<AuthRefreshResult> _storedSessionResult() async {
+    final accessToken = await _tokenStorage.getAccessToken();
+    final claims = accessToken == null
+        ? null
+        : AccessTokenClaims.tryFromJwt(accessToken);
+    if (claims == null || claims.isExpired()) {
+      return AuthRefreshResult.invalidSession;
+    }
+    _applyClaims(claims);
+    _isAuthenticated = true;
+    _isAccountLocked = !claims.isActive;
+    notifyListeners();
+    return AuthRefreshResult.success;
+  }
+
+  /// Clears storage only if the failed refresh token is still current.
+  Future<bool> _clearSessionGeneration(String refreshToken) async {
+    final cleared = await _tokenStorage.clearAllIfRefreshTokenCurrent(
+      refreshToken,
+    );
+    if (!cleared) return false;
+    _clearAuthenticationState();
+    notifyListeners();
+    return true;
+  }
+
+  Future<void> _invalidateSession() async {
+    await _tokenStorage.clearAll();
+    _clearAuthenticationState();
+    notifyListeners();
+  }
+
+  /// Reconciles in-memory navigation state after middleware rotated tokens.
+  Future<bool> syncSessionFromStorage() async {
+    final accessToken = await _tokenStorage.getAccessToken();
+    final claims = accessToken == null
+        ? null
+        : AccessTokenClaims.tryFromJwt(accessToken);
+    if (claims == null || claims.isExpired()) {
+      _clearAuthenticationState();
+      _showLoginPage = true;
+      notifyListeners();
+      return false;
+    }
+    _applyClaims(claims);
+    _isAuthenticated = true;
+    _isAccountLocked = !claims.isActive;
+    await _tokenStorage.setAccessTokenClaims(claims);
+    notifyListeners();
+    return true;
+  }
+
+  void _applyClaims(AccessTokenClaims claims) {
+    _username = claims.username;
+    _role = claims.role;
+    _isActive = claims.isActive;
+  }
+
+  Future<void> _restoreCachedProfile() async {
+    _email = await _tokenStorage.getEmail();
+    _birthYear = await _tokenStorage.getBirthYear();
+    _gender = await _tokenStorage.getGender();
+    _nationality = await _tokenStorage.getNationality();
+    _region = await _tokenStorage.getRegion();
+  }
+
+  void _clearAuthenticationState() {
+    _isAuthenticated = false;
+    _username = null;
+    _email = null;
+    _birthYear = null;
+    _gender = null;
+    _nationality = null;
+    _region = null;
+    _role = null;
+    _isActive = false;
+    _isAccountLocked = false;
+    _categories = {};
   }
 
   /// Loads countries and regions from the public endpoints.
@@ -175,7 +445,17 @@ class AuthController extends ChangeNotifier {
         region: region,
       );
 
-      await _authService.register(request);
+      final user = await _authService.register(request);
+      if (user.role != UserRole.user) {
+        _setError(
+          const AuthError(
+            'registrationFailed',
+            'The backend did not return the expected user role',
+          ),
+        );
+        _setLoading(false);
+        return false;
+      }
       _setLoading(false);
       return true;
     } on ApiException catch (e) {
@@ -199,66 +479,111 @@ class AuthController extends ChangeNotifier {
     _clearError();
 
     try {
-      final request = LoginRequest(username: username, password: password);
+      final response = await _authService.login(
+        LoginRequest(username: username, password: password),
+      );
+      await _tokenStorage.setTokenPair(response);
 
-      final response = await _authService.login(request);
-
-      await _tokenStorage.setAccessToken(response.accessToken);
-      await _tokenStorage.setRefreshToken(response.refreshToken);
-      await _tokenStorage.setUsername(username);
-
-      _username = username;
-
-      // Fetch user profile data (username, email, birth year, gender,
-      // nationality) so the account-details screen has everything it needs.
-      try {
-        final user = await _authService.getCurrentUser(response.accessToken);
-        _username = user.username;
-        _email = user.email;
-        _birthYear = user.birthYear;
-        _gender = user.gender;
-        _nationality = user.nationality;
-        _region = user.region;
-        _isAdmin = user.isAdmin;
-        if (_username != null) {
-          await _tokenStorage.setUsername(_username!);
+      var claims = AccessTokenClaims.tryFromJwt(response.accessToken);
+      if (claims == null || claims.isExpired()) {
+        final refreshResult = await refreshSessionWithStatus();
+        if ((refreshResult == AuthRefreshResult.retryable ||
+            refreshResult == AuthRefreshResult.maintenance)) {
+          _setError(
+            const AuthError(
+              'server',
+              'Session refresh is temporarily unavailable',
+            ),
+          );
+          _setLoading(false);
+          return false;
         }
-        if (_email != null) {
-          await _tokenStorage.setEmail(_email!);
+        if (refreshResult == AuthRefreshResult.accountLocked) {
+          _setLoading(false);
+          return true;
         }
-        if (_birthYear != null) {
-          await _tokenStorage.setBirthYear(_birthYear!);
+        if (refreshResult != AuthRefreshResult.success) {
+          throw const ApiException('Unable to restore the session', 401);
         }
-        if (_gender != null) {
-          await _tokenStorage.setGender(_gender!);
-        }
-        if (_nationality != null) {
-          await _tokenStorage.setNationality(_nationality!);
-        }
-        if (_region != null) {
-          await _tokenStorage.setRegion(_region!);
-        }
-        _isAdmin = user.isAdmin;
-        await _tokenStorage.setIsAdmin(_isAdmin);
-      } catch (_) {
-        // Profile fetch failed — demographics will be null
+        final refreshedToken = await _tokenStorage.getAccessToken();
+        claims = refreshedToken == null
+            ? null
+            : AccessTokenClaims.tryFromJwt(refreshedToken);
+      }
+      if (claims == null || claims.isExpired()) {
+        throw const ApiException('Invalid access token', 401);
       }
 
-      // Load countries and regions
-      await _loadCountriesAndRegions();
+      final currentAccessToken =
+          await _tokenStorage.getAccessToken() ?? response.accessToken;
+      await _tokenStorage.setAccessTokenClaims(claims);
+      await _tokenStorage.setUsername(claims.username);
+      _applyClaims(claims);
+      _isAuthenticated = true;
+      _isAccountLocked = !claims.isActive;
 
-      // Fetch the available categories (category id -> name mapping) in the
-      // user's current locale so the category filter matches the language of
-      // the questions loaded by the home screen.
+      // An inactive account can log in, but protected requests are not usable.
+      if (claims.isActive) {
+        try {
+          final user = await _authService.getCurrentUser(currentAccessToken);
+          await _applyUserProfile(user);
+          if (user.role != _role) {
+            // `/me` reads the database while authorization uses the token
+            // snapshot. Refresh before enabling navigation for the newer role.
+            final refreshResult = await refreshSessionWithStatus();
+            if ((refreshResult == AuthRefreshResult.retryable ||
+                refreshResult == AuthRefreshResult.maintenance)) {
+              _setError(
+                const AuthError(
+                  'server',
+                  'Session refresh is temporarily unavailable',
+                ),
+              );
+              _setLoading(false);
+              return false;
+            }
+            if (refreshResult == AuthRefreshResult.accountLocked ||
+                _isAccountLocked) {
+              _setLoading(false);
+              return true;
+            }
+            if (refreshResult != AuthRefreshResult.success) {
+              throw const ApiException('Session refresh required', 401);
+            }
+          }
+        } on ApiException catch (e) {
+          if (e.statusCode == 423) {
+            _markAccountLocked();
+          } else if (e.statusCode == 401) {
+            rethrow;
+          }
+          // Other profile failures leave demographics empty; token claims still
+          // provide a fail-closed role for navigation.
+        } catch (_) {
+          // Transport and parsing failures likewise must not discard a valid login.
+        }
+      }
+
+      await _loadCountriesAndRegions();
+      final currentToken = await _tokenStorage.getAccessToken();
       await reloadCategories(
         ConfigurationController.currentLanguageCode,
-        accessToken: response.accessToken,
+        accessToken: currentToken,
       );
 
-      _isAuthenticated = true;
       _setLoading(false);
+      notifyListeners();
       return true;
     } on ApiException catch (e) {
+      if (e.statusCode == 423) {
+        _markAccountLocked();
+        _setLoading(false);
+        return true;
+      }
+      if (e.statusCode == 401) {
+        await _tokenStorage.clearAll();
+        _clearAuthenticationState();
+      }
       _setError(_errorFromApi(e));
       _setLoading(false);
       return false;
@@ -267,6 +592,39 @@ class AuthController extends ChangeNotifier {
       _setLoading(false);
       return false;
     }
+  }
+
+  /// Applies profile fields without treating the database role as a token claim.
+  Future<void> _applyUserProfile(User user) async {
+    _username = user.username;
+    _email = user.email;
+    _birthYear = user.birthYear;
+    _gender = user.gender;
+    _nationality = user.nationality;
+    _region = user.region;
+    await _tokenStorage.setUsername(user.username);
+    if (user.email.isNotEmpty) {
+      await _tokenStorage.setEmail(user.email);
+    }
+    if (user.birthYear != null) {
+      await _tokenStorage.setBirthYear(user.birthYear!);
+    }
+    if (user.gender != null) {
+      await _tokenStorage.setGender(user.gender!);
+    }
+    if (user.nationality != null) {
+      await _tokenStorage.setNationality(user.nationality!);
+    }
+    if (user.region != null) {
+      await _tokenStorage.setRegion(user.region!);
+    }
+  }
+
+  void _markAccountLocked() {
+    _isActive = false;
+    _isAccountLocked = true;
+    _role = null;
+    notifyListeners();
   }
 
   /// Logs out the current user.
@@ -292,15 +650,7 @@ class AuthController extends ChangeNotifier {
       debugPrint('Logout API error: $e');
     } finally {
       await _tokenStorage.clearAll();
-      _isAuthenticated = false;
-      _username = null;
-      _email = null;
-      _birthYear = null;
-      _gender = null;
-      _nationality = null;
-      _region = null;
-      _isAdmin = false;
-      _categories = {};
+      _clearAuthenticationState();
       _showLoginPage = showLoginPage;
       _setLoading(false);
     }
@@ -363,14 +713,7 @@ class AuthController extends ChangeNotifier {
       // The backend revokes all refresh tokens on password reset, so the
       // local session is no longer valid — clear everything.
       await _tokenStorage.clearAll();
-      _isAuthenticated = false;
-      _username = null;
-      _email = null;
-      _birthYear = null;
-      _gender = null;
-      _nationality = null;
-      _isAdmin = false;
-      _categories = {};
+      _clearAuthenticationState();
 
       _setLoading(false);
       return true;
@@ -417,15 +760,7 @@ class AuthController extends ChangeNotifier {
       await _authService.deleteAccount(accessToken);
       // Account deleted - clear local state
       await _tokenStorage.clearAll();
-      _isAuthenticated = false;
-      _username = null;
-      _email = null;
-      _birthYear = null;
-      _gender = null;
-      _nationality = null;
-      _region = null;
-      _isAdmin = false;
-      _categories = {};
+      _clearAuthenticationState();
       _setLoading(false);
       notifyListeners();
       return true;
@@ -460,41 +795,52 @@ class AuthController extends ChangeNotifier {
   /// Returns `true` if the profile was successfully loaded, `false` otherwise.
   /// Errors are swallowed so the UI can fall back to already-stored values.
   Future<bool> loadUserDetails() async {
-    final accessToken = await _tokenStorage.getAccessToken();
-    if (accessToken == null) {
-      return false;
-    }
     try {
-      final user = await _authService.getCurrentUser(accessToken);
-      _username = user.username;
-      _email = user.email;
-      _birthYear = user.birthYear;
-      _gender = user.gender;
-      _nationality = user.nationality;
-      _region = user.region;
-      _isAdmin = user.isAdmin;
-      if (_username != null) {
-        await _tokenStorage.setUsername(_username!);
+      final accessToken = await _tokenStorage.getAccessToken();
+      if (accessToken == null) return false;
+
+      User user;
+      try {
+        user = await _authService.getCurrentUser(accessToken);
+      } on ApiException catch (e) {
+        if (e.statusCode != 401) rethrow;
+        final refreshResult = await refreshSessionWithStatus();
+        if (refreshResult == AuthRefreshResult.invalidSession) rethrow;
+        if (refreshResult != AuthRefreshResult.success || _isAccountLocked) {
+          return false;
+        }
+        final refreshedToken = await _tokenStorage.getAccessToken();
+        if (refreshedToken == null) return false;
+        // Retry exactly once with the rotated, active access token.
+        user = await _authService.getCurrentUser(refreshedToken);
       }
-      if (_email != null) {
-        await _tokenStorage.setEmail(_email!);
+
+      await _applyUserProfile(user);
+      if (user.role != _role) {
+        final refreshResult = await refreshSessionWithStatus();
+        if (refreshResult == AuthRefreshResult.invalidSession) {
+          _showLoginPage = true;
+          notifyListeners();
+          return false;
+        }
+        if (refreshResult != AuthRefreshResult.success || _isAccountLocked) {
+          return false;
+        }
       }
-      if (_birthYear != null) {
-        await _tokenStorage.setBirthYear(_birthYear!);
-      }
-      if (_gender != null) {
-        await _tokenStorage.setGender(_gender!);
-      }
-      if (_nationality != null) {
-        await _tokenStorage.setNationality(_nationality!);
-      }
-      if (_region != null) {
-        await _tokenStorage.setRegion(_region!);
-      }
-      _isAdmin = user.isAdmin;
-      await _tokenStorage.setIsAdmin(_isAdmin);
+      if (!user.isActive) _markAccountLocked();
       notifyListeners();
       return true;
+    } on ApiException catch (e) {
+      if (e.statusCode == 423) {
+        await _tokenStorage.clearAll();
+        _markAccountLocked();
+      } else if (e.statusCode == 401) {
+        await _tokenStorage.clearAll();
+        _clearAuthenticationState();
+        _showLoginPage = true;
+      }
+      notifyListeners();
+      return false;
     } catch (_) {
       return false;
     }
@@ -518,29 +864,48 @@ class AuthController extends ChangeNotifier {
         return false;
       }
 
-      final user = await _authService.updateCurrentUser(accessToken, request);
-      _email = user.email;
-      _gender = user.gender;
-      _nationality = user.nationality;
-      _region = user.region;
-      _isAdmin = user.isAdmin;
-      if (_email != null) {
-        await _tokenStorage.setEmail(_email!);
+      User user;
+      try {
+        user = await _authService.updateCurrentUser(accessToken, request);
+      } on ApiException catch (e) {
+        if (e.statusCode != 401) rethrow;
+        final refreshResult = await refreshSessionWithStatus();
+        if (refreshResult == AuthRefreshResult.invalidSession) rethrow;
+        if (refreshResult != AuthRefreshResult.success || _isAccountLocked) {
+          _setLoading(false);
+          return false;
+        }
+        final refreshedToken = await _tokenStorage.getAccessToken();
+        if (refreshedToken == null) {
+          throw const ApiException('Not authenticated', 401);
+        }
+        user = await _authService.updateCurrentUser(refreshedToken, request);
       }
-      if (_gender != null) {
-        await _tokenStorage.setGender(_gender!);
+      await _applyUserProfile(user);
+      // Role remains read-only and authorization still follows the token.
+      if (user.role != _role) {
+        final refreshResult = await refreshSessionWithStatus();
+        if (refreshResult == AuthRefreshResult.invalidSession) {
+          throw const ApiException('Session refresh required', 401);
+        }
+        if (refreshResult != AuthRefreshResult.success || _isAccountLocked) {
+          _setLoading(false);
+          return false;
+        }
       }
-      if (_nationality != null) {
-        await _tokenStorage.setNationality(_nationality!);
-      }
-      if (_region != null) {
-        await _tokenStorage.setRegion(_region!);
-      }
-      await _tokenStorage.setIsAdmin(_isAdmin);
+      if (!user.isActive) _markAccountLocked();
       _setLoading(false);
       notifyListeners();
       return true;
     } on ApiException catch (e) {
+      if (e.statusCode == 423) {
+        await _tokenStorage.clearAll();
+        _markAccountLocked();
+      } else if (e.statusCode == 401) {
+        await _tokenStorage.clearAll();
+        _clearAuthenticationState();
+        _showLoginPage = true;
+      }
       if (e.code == 'requestFailed') {
         _setError(
           AuthError(

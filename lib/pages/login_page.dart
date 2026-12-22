@@ -4,6 +4,7 @@ import '../controllers/auth_controller.dart';
 import 'register_page.dart';
 import '../l10n/app_localizations.dart';
 import '../l10n/auth_error_localization.dart';
+import '../services/navigation_service.dart';
 
 /// Page for user login.
 class LoginPage extends StatefulWidget {
@@ -38,7 +39,10 @@ class _LoginPageState extends State<LoginPage> {
     if (success && mounted) {
       // Replace the entire stack so the /login route is removed and
       // the home page (AuthGate → HomeShell) becomes the only route.
-      Navigator.of(context).pushNamedAndRemoveUntil('/', (route) => false);
+      final destination = NavigationService.consumeIntendedDestination() ?? '/';
+      Navigator.of(
+        context,
+      ).pushNamedAndRemoveUntil(destination, (route) => false);
     }
   }
 
@@ -243,8 +247,9 @@ class _LoginPageState extends State<LoginPage> {
                   const SizedBox(height: 24),
 
                   // Register link
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       Text(
                         l10n.noAccountPrompt,

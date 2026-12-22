@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
+import '../controllers/question_cache_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../models/submission_models.dart';
 import '../services/admin_service.dart';
@@ -10,7 +11,10 @@ import '../widgets/app_drawer.dart';
 import '../widgets/configuration_menu.dart';
 import '../widgets/snack_bars.dart';
 import '../widgets/user_menu_button.dart';
+import 'account_locked_page.dart';
 import 'admin_submission_detail_page.dart';
+import 'login_page.dart';
+import 'not_authorized_page.dart';
 
 /// The administrator review queue.
 ///
@@ -23,26 +27,33 @@ import 'admin_submission_detail_page.dart';
 ///    yet approved, from `GET /admin/answer-submissions`); approving appends
 ///    the proposed option to its question and makes it votable.
 ///
-/// This page is only reachable for users whose [AuthController.isAdmin] is
-/// `true` — the entry point lives in the burger menu and is hidden for everyone
-/// else.
+/// Direct routes and this page require [AuthController.canModerateQuestions].
 class AdminSubmissionsPage extends StatefulWidget {
   /// Called when the user picks a destination from the [AppDrawer]. Supplied by
   /// the composition root so this page never imports the questions page
   /// directly (avoiding a circular dependency).
   final void Function(BuildContext context, String route) onNavigate;
+  final int initialTab;
+  final AdminService? adminService;
 
-  const AdminSubmissionsPage({super.key, required this.onNavigate});
+  const AdminSubmissionsPage({
+    super.key,
+    required this.onNavigate,
+    this.initialTab = 0,
+    this.adminService,
+  });
 
   @override
   State<AdminSubmissionsPage> createState() => _AdminSubmissionsPageState();
 }
 
 class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
-  final AdminService _adminService = AdminService();
+  late final AdminService _adminService = widget.adminService ?? AdminService();
   List<Submission> _submissions = [];
+  String _statusFilter = 'all';
   List<AnswerSubmission> _answerSubmissions = [];
   bool _isLoading = true;
+  bool _isForbidden = false;
   String? _errorMessage;
 
   /// Ids of the answer suggestions currently being reviewed, so their buttons
@@ -61,15 +72,25 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
 
   /// Loads both review queues from the backend.
   Future<void> _loadSubmissions() async {
-    final l10n = AppLocalizations.of(context);
     if (!mounted) return;
+    final auth = context.read<AuthController>();
+    if (!auth.isAuthenticated ||
+        auth.isAccountLocked ||
+        !auth.canModerateQuestions) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _isLoading = true;
+      _isForbidden = false;
       _errorMessage = null;
     });
     try {
       final submissions = await _adminService.getSubmissions();
       final answerSubmissions = await _adminService.getAnswerSubmissions();
+      if (!mounted) return;
+      await auth.syncSessionFromStorage();
       if (!mounted) return;
       setState(() {
         _submissions = submissions;
@@ -84,8 +105,15 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
+      if (e.statusCode == 423) {
+        setState(() => _isLoading = false);
+        return;
+      }
       setState(() {
-        _errorMessage = l10n.adminSubmissionsLoadFailed;
+        _isForbidden = e.statusCode == 403;
+        _errorMessage = e.statusCode == 403
+            ? l10n.notAuthorizedMessage
+            : l10n.adminSubmissionsLoadFailed;
         _isLoading = false;
       });
     } catch (_) {
@@ -97,28 +125,40 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
     }
   }
 
-  /// Opens the detail screen for [submission]. When the detail screen pops with
-  /// a `true` result the submission was approved/rejected, so the queue is
-  /// reloaded to reflect the new status.
+  /// Opens the detail screen and reconciles the queue after every return path.
   Future<void> _openDetails(Submission submission) async {
-    final refreshed = await Navigator.push<bool>(
+    if (!context.read<AuthController>().canModerateQuestions) return;
+    var reviewed = false;
+    await Navigator.push<bool>(
       context,
       MaterialPageRoute(
-        builder: (context) => AdminSubmissionDetailPage(submission: submission),
+        builder: (context) => AdminSubmissionDetailPage(
+          submission: submission,
+          adminService: _adminService,
+          onReviewed: () {
+            reviewed = true;
+            _loadSubmissions();
+          },
+        ),
       ),
     );
-    if (refreshed == true && mounted) {
-      _loadSubmissions();
-    }
+    // System back does not supply the app-bar's boolean result. Reload on
+    // return only when the immediate review callback did not already do so.
+    if (mounted && !reviewed) await _loadSubmissions();
   }
 
   /// Approves the answer suggestion with the given [id], which appends the
   /// proposed option to its question and makes it votable.
   Future<void> _approveAnswer(AnswerSubmission submission) async {
+    if (!submission.isPending) return;
     setState(() => _reviewingAnswerIds.add(submission.id));
     try {
       await _adminService.approveAnswerSubmission(submission.id);
       if (!mounted) return;
+      Provider.of<QuestionCacheController?>(
+        context,
+        listen: false,
+      )?.invalidate();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context).answerSuggestionApproved),
@@ -132,7 +172,19 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
-      // A 409 (already reviewed) carries the precise backend message.
+      if (e.statusCode == 423) return;
+      if (e.statusCode == 403) {
+        setState(() {
+          _isForbidden = true;
+          _errorMessage = AppLocalizations.of(context).notAuthorizedMessage;
+        });
+        return;
+      }
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        await _loadSubmissions();
+        if (!mounted) return;
+      }
+      // A conflict carries the precise backend message after the queue reload.
       showErrorSnackBar(
         context,
         e.message.isNotEmpty
@@ -154,6 +206,7 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
 
   /// Rejects the answer suggestion with the given [id] after a confirmation.
   Future<void> _rejectAnswer(AnswerSubmission submission) async {
+    if (!submission.isPending) return;
     final l10n = AppLocalizations.of(context);
     final bool? confirmed = await showDialog<bool>(
       context: context,
@@ -178,6 +231,10 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
     try {
       await _adminService.rejectAnswerSubmission(submission.id);
       if (!mounted) return;
+      Provider.of<QuestionCacheController?>(
+        context,
+        listen: false,
+      )?.invalidate();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context).answerSuggestionRejected),
@@ -190,6 +247,18 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
       if (e.statusCode == 401) {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
+      }
+      if (e.statusCode == 423) return;
+      if (e.statusCode == 403) {
+        setState(() {
+          _isForbidden = true;
+          _errorMessage = AppLocalizations.of(context).notAuthorizedMessage;
+        });
+        return;
+      }
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        await _loadSubmissions();
+        if (!mounted) return;
       }
       showErrorSnackBar(
         context,
@@ -305,11 +374,35 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    if (auth.isAccountLocked) return const AccountLockedPage();
+    if (!auth.isAuthenticated) return const LoginPage();
+    if (!auth.canModerateQuestions || _isForbidden) {
+      return NotAuthorizedPage(
+        message: _errorMessage,
+        onRefreshed: () {
+          setState(() {
+            _isForbidden = false;
+            _errorMessage = null;
+          });
+          _loadSubmissions();
+        },
+      );
+    }
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
+    bool matchesFilter(String status) =>
+        _statusFilter == 'all' || status == _statusFilter;
+    final visibleSubmissions = _submissions
+        .where((submission) => matchesFilter(submission.submissionStatus))
+        .toList();
+    final visibleAnswerSubmissions = _answerSubmissions
+        .where((submission) => matchesFilter(submission.submissionStatus))
+        .toList();
 
     return DefaultTabController(
       length: 2,
+      initialIndex: widget.initialTab,
       child: Scaffold(
         drawer: AppDrawer(selectedRoute: 'admin', onSelect: widget.onNavigate),
         appBar: AppBar(
@@ -324,17 +417,57 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
             const ConfigurationMenu(),
             const UserMenuButton(),
           ],
-          bottom: TabBar(
-            tabs: [
-              Tab(text: l10n.adminReviewQueue),
-              Tab(text: l10n.adminAnswerSubmissions),
-            ],
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(100),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Tooltip(
+                    message: l10n.reviewFilterLabel,
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<String>(
+                        key: const Key('review-status-filter'),
+                        value: _statusFilter,
+                        isExpanded: true,
+                        items: [
+                          DropdownMenuItem(
+                            value: 'all',
+                            child: Text(l10n.reviewFilterAll),
+                          ),
+                          DropdownMenuItem(
+                            value: 'pending',
+                            child: Text(l10n.submissionPending),
+                          ),
+                          DropdownMenuItem(
+                            value: 'rejected',
+                            child: Text(l10n.submissionRejected),
+                          ),
+                        ],
+                        onChanged: (value) {
+                          if (value != null) {
+                            setState(() => _statusFilter = value);
+                          }
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                TabBar(
+                  tabs: [
+                    Tab(text: l10n.adminReviewQueue),
+                    Tab(text: l10n.adminAnswerSubmissions),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
         body: TabBarView(
           children: [
             // Question review queue.
-            _isLoading || _errorMessage != null || _submissions.isEmpty
+            _isLoading || _errorMessage != null || visibleSubmissions.isEmpty
                 ? _placeholder(
                     isLoading: _isLoading,
                     errorMessage: _errorMessage,
@@ -344,10 +477,10 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.all(16),
-                    itemCount: _submissions.length,
+                    itemCount: visibleSubmissions.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
-                      final submission = _submissions[index];
+                      final submission = visibleSubmissions[index];
                       // Submissions may be filed without a category; an admin
                       // assigns one before the question is approved.
                       final int? categoryId = submission.categoryId;
@@ -424,7 +557,9 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
                     },
                   ),
             // Answer-suggestion review queue.
-            _isLoading || _errorMessage != null || _answerSubmissions.isEmpty
+            _isLoading ||
+                    _errorMessage != null ||
+                    visibleAnswerSubmissions.isEmpty
                 ? _placeholder(
                     isLoading: _isLoading,
                     errorMessage: _errorMessage,
@@ -434,10 +569,10 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
                   )
                 : ListView.separated(
                     padding: const EdgeInsets.all(16),
-                    itemCount: _answerSubmissions.length,
+                    itemCount: visibleAnswerSubmissions.length,
                     separatorBuilder: (_, _) => const SizedBox(height: 12),
                     itemBuilder: (context, index) {
-                      final submission = _answerSubmissions[index];
+                      final submission = visibleAnswerSubmissions[index];
                       final dateText = _formatDate(submission.createdAt);
                       final isReviewing = _reviewingAnswerIds.contains(
                         submission.id,
@@ -504,7 +639,8 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
                                 children: [
                                   Expanded(
                                     child: FilledButton.icon(
-                                      onPressed: isReviewing
+                                      onPressed:
+                                          isReviewing || !submission.isPending
                                           ? null
                                           : () => _approveAnswer(submission),
                                       icon: isReviewing
@@ -527,7 +663,8 @@ class _AdminSubmissionsPageState extends State<AdminSubmissionsPage> {
                                   const SizedBox(width: 12),
                                   Expanded(
                                     child: FilledButton.icon(
-                                      onPressed: isReviewing
+                                      onPressed:
+                                          isReviewing || !submission.isPending
                                           ? null
                                           : () => _rejectAnswer(submission),
                                       icon: const Icon(Icons.cancel),

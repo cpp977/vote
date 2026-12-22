@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../config/api_config.dart';
 import '../controllers/auth_controller.dart';
+import '../controllers/question_cache_controller.dart';
 import '../l10n/app_localizations.dart';
 import '../models/special_category.dart';
 import '../models/submission_models.dart';
@@ -16,6 +17,9 @@ import '../utils/constants.dart';
 import '../utils/error_handler.dart';
 import '../widgets/configuration_menu.dart';
 import '../widgets/snack_bars.dart';
+import 'account_locked_page.dart';
+import 'login_page.dart';
+import 'not_authorized_page.dart';
 
 /// Administrator detail view for a single submission.
 ///
@@ -37,6 +41,7 @@ class AdminSubmissionDetailPage extends StatefulWidget {
     required this.submission,
     this.adminService,
     this.authMiddleware,
+    this.onReviewed,
   });
 
   final Submission submission;
@@ -44,6 +49,9 @@ class AdminSubmissionDetailPage extends StatefulWidget {
   final AdminService? adminService;
 
   final AuthMiddleware? authMiddleware;
+
+  /// Called immediately after a successful approval or rejection.
+  final VoidCallback? onReviewed;
 
   @override
   State<AdminSubmissionDetailPage> createState() =>
@@ -57,6 +65,7 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
   late Submission _submission;
   bool _reviewed = false;
   bool _isReviewing = false;
+  bool _isForbidden = false;
 
   // Approval settings applied when approving a pending submission. The
   // submitting user no longer chooses a minimum age; the reviewing admin sets
@@ -73,6 +82,8 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
   // Answer-options state.
   List<AnswerOption> _answers = [];
   bool _isLoadingAnswers = true;
+  bool _answersFetchScheduled = false;
+  bool _hasFetchedAnswers = false;
   String? _answersErrorMessage;
   bool _answersNotVisible = false;
 
@@ -93,9 +104,6 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
     // A submission that is already decided is treated as reviewed so returning
     // to the queue reloads it (harmlessly) and the actions stay disabled.
     _reviewed = _submission.isApproved || _submission.isRejected;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _fetchAnswers();
-    });
   }
 
   @override
@@ -154,6 +162,21 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
     };
   }
 
+  /// Schedules the initial answer load once moderation permission is available.
+  /// This also covers a role upgrade while the detail page is already mounted.
+  void _scheduleAnswersFetch() {
+    if (_answersFetchScheduled || _hasFetchedAnswers) return;
+    _answersFetchScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _answersFetchScheduled = false;
+      if (!mounted || _hasFetchedAnswers) return;
+      final auth = context.read<AuthController>();
+      if (!auth.isAccountLocked && auth.canModerateQuestions) {
+        _fetchAnswers();
+      }
+    });
+  }
+
   /// Loads the submitted answer options via `GET /questions/{id}/answers`.
   ///
   /// The backend only exposes answers for `approved` questions or to their
@@ -161,6 +184,7 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
   /// receives `404`. That case is rendered as an informational note rather than
   /// an error.
   Future<void> _fetchAnswers() async {
+    _hasFetchedAnswers = true;
     setState(() {
       _isLoadingAnswers = true;
       _answersErrorMessage = null;
@@ -186,6 +210,13 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
         // page, otherwise the answers section keeps spinning.
         setState(() => _isLoadingAnswers = false);
         context.read<AuthController>().logout(showLoginPage: true);
+      } else if (response.statusCode == 423) {
+        setState(() => _isLoadingAnswers = false);
+      } else if (response.statusCode == 403) {
+        setState(() {
+          _isForbidden = true;
+          _isLoadingAnswers = false;
+        });
       } else if (response.statusCode == 404) {
         // Not visible to the reviewer (e.g. still pending) – inform, don't err.
         setState(() {
@@ -257,6 +288,11 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
         _reviewed = true;
         _isReviewing = false;
       });
+      Provider.of<QuestionCacheController?>(
+        context,
+        listen: false,
+      )?.invalidate();
+      widget.onReviewed?.call();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(message), backgroundColor: Colors.green),
       );
@@ -266,7 +302,22 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
+      if (e.statusCode == 423) {
+        setState(() => _isReviewing = false);
+        return;
+      }
+      if (e.statusCode == 403) {
+        setState(() {
+          _isForbidden = true;
+          _isReviewing = false;
+        });
+        return;
+      }
       setState(() => _isReviewing = false);
+      if (e.statusCode == 404 || e.statusCode == 409) {
+        await _refreshAfterConflict();
+        if (!mounted) return;
+      }
       // Validation errors (e.g. a missing category) are reported by the
       // backend with a precise message, which beats the generic one.
       showErrorSnackBar(
@@ -279,6 +330,34 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
       if (!mounted) return;
       setState(() => _isReviewing = false);
       showErrorSnackBar(context, failureMessage);
+    }
+  }
+
+  /// Reconciles a review conflict with the current queue entry and options.
+  Future<void> _refreshAfterConflict() async {
+    try {
+      final submissions = await _adminService.getSubmissions();
+      Submission? current;
+      for (final submission in submissions) {
+        if (submission.id == _submission.id) {
+          current = submission;
+          break;
+        }
+      }
+      if (!mounted) return;
+      if (current == null) {
+        // It may have been approved by another reviewer and left the queue.
+        Navigator.of(context).pop(true);
+        return;
+      }
+      setState(() {
+        _submission = current!;
+        _reviewed = current.isApproved || current.isRejected;
+        _selectedCategoryId = current.categoryId;
+      });
+      await _fetchAnswers();
+    } catch (_) {
+      if (mounted) await _fetchAnswers();
     }
   }
 
@@ -356,11 +435,20 @@ class _AdminSubmissionDetailPageState extends State<AdminSubmissionDetailPage> {
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    if (auth.isAccountLocked) return const AccountLockedPage();
+    if (!auth.isAuthenticated) return const LoginPage();
+    if (!auth.canModerateQuestions || _isForbidden) {
+      return NotAuthorizedPage(
+        onRefreshed: () {
+          setState(() => _isForbidden = false);
+          _fetchAnswers();
+        },
+      );
+    }
+    _scheduleAnswersFetch();
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
-    // Watching the controller keeps the category list and the labels in sync
-    // with the loaded categories and the app language.
-    context.watch<AuthController>();
     final categoryName = _categoryLabel(_submission.categoryId);
     final dateText = _formatDate(_submission.createdAt);
     final actionsDisabled = _alreadyReviewed || _isReviewing;

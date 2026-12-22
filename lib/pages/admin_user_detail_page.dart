@@ -3,64 +3,82 @@ import 'package:provider/provider.dart';
 
 import '../controllers/auth_controller.dart';
 import '../l10n/app_localizations.dart';
+import '../l10n/user_role_localization.dart';
 import '../models/auth_models.dart';
 import '../services/admin_service.dart';
 import '../utils/countries.dart';
 import '../widgets/configuration_menu.dart';
+import '../widgets/snack_bars.dart';
+import 'account_locked_page.dart';
+import 'login_page.dart';
+import 'not_authorized_page.dart';
 
-/// Administrator detail view for a single user.
-///
-/// Fetches the full user details from `GET /admin/users/{id}` when the
-/// page opens and displays them (id, username, email, birth year, gender,
-/// nationality, admin status, and active status). This page is only
-/// reachable for users whose [AuthController.isAdmin] is `true` — it is
-/// opened by tapping a user entry on the [AdminUsersPage].
-///
-/// The page also provides [activate] and [deactivate] buttons so an
-/// admin can toggle the user's account status via the backend endpoints
-/// `POST /admin/users/{id}/active` and `POST /admin/users/{id}/inactive`.
+/// Super-admin-only detail and account actions for one target user.
 class AdminUserDetailPage extends StatefulWidget {
-  final User user;
+  final AdminUserListItem user;
+  final void Function(User user)? onUserUpdated;
+  final VoidCallback? onUserRemoved;
+  final AdminService? adminService;
 
-  const AdminUserDetailPage({super.key, required this.user});
+  const AdminUserDetailPage({
+    super.key,
+    required this.user,
+    this.onUserUpdated,
+    this.onUserRemoved,
+    this.adminService,
+  });
 
   @override
   State<AdminUserDetailPage> createState() => _AdminUserDetailPageState();
 }
 
 class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
-  final AdminService _adminService = AdminService();
+  late final AdminService _adminService = widget.adminService ?? AdminService();
   late User _user;
   bool _isLoading = true;
-  bool _isToggling = false;
+  bool _isMutating = false;
+  bool _isForbidden = false;
   String? _errorMessage;
 
   @override
   void initState() {
     super.initState();
-    // Start with the partial data from the list so the username/ID are
-    // visible immediately while the detail fetch is in progress.
-    _user = widget.user;
+    _user = User(
+      id: widget.user.id,
+      username: widget.user.username,
+      email: '',
+      role: widget.user.role,
+      isActive: widget.user.isActive,
+    );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadUserDetails();
     });
   }
 
-  /// Fetches the full user details from the backend.
   Future<void> _loadUserDetails() async {
-    final l10n = AppLocalizations.of(context);
     if (!mounted) return;
+    final auth = context.read<AuthController>();
+    if (!auth.isAuthenticated || auth.isAccountLocked || !auth.isSuperAdmin) {
+      setState(() => _isLoading = false);
+      return;
+    }
+    final l10n = AppLocalizations.of(context);
     setState(() {
       _isLoading = true;
+      _isForbidden = false;
       _errorMessage = null;
     });
     try {
       final user = await _adminService.getUser(_user.id);
       if (!mounted) return;
+      await auth.syncSessionFromStorage();
+      if (!mounted) return;
       setState(() {
         _user = user;
         _isLoading = false;
       });
+      // Keep the parent row synchronized after initial loads and 409 reloads.
+      widget.onUserUpdated?.call(user);
     } on AdminException catch (e) {
       if (!mounted) return;
       if (e.statusCode == 401) {
@@ -68,8 +86,20 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
         context.read<AuthController>().logout(showLoginPage: true);
         return;
       }
+      if (e.statusCode == 423) {
+        setState(() => _isLoading = false);
+        return;
+      }
+      if (e.statusCode == 404) {
+        widget.onUserRemoved?.call();
+        Navigator.of(context).pop();
+        return;
+      }
       setState(() {
-        _errorMessage = l10n.adminUserDetailsLoadFailed;
+        _isForbidden = e.statusCode == 403;
+        _errorMessage = e.statusCode == 403
+            ? l10n.notAuthorizedMessage
+            : l10n.adminUserDetailsLoadFailed;
         _isLoading = false;
       });
     } catch (_) {
@@ -81,99 +111,187 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
     }
   }
 
-  /// Activates the user via `POST /admin/users/{id}/active`.
+  Future<bool> _confirm({
+    required String title,
+    required String message,
+    required String confirmationLabel,
+  }) async {
+    final l10n = AppLocalizations.of(context);
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: Text(l10n.cancel),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: Text(confirmationLabel),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
   Future<void> _activateUser() async {
     final l10n = AppLocalizations.of(context);
-    if (!mounted || _isToggling) return;
-    setState(() => _isToggling = true);
+    if (_isMutating ||
+        !await _confirm(
+          title: l10n.activateUser,
+          message: l10n.activateUserConfirm(_user.username),
+          confirmationLabel: l10n.activateUser,
+        )) {
+      return;
+    }
+    await _toggleActive(activate: true);
+  }
+
+  Future<void> _deactivateUser() async {
+    final l10n = AppLocalizations.of(context);
+    if (_isMutating ||
+        !await _confirm(
+          title: l10n.deactivateUser,
+          message: l10n.deactivateUserConfirm(_user.username),
+          confirmationLabel: l10n.deactivateUser,
+        )) {
+      return;
+    }
+    await _toggleActive(activate: false);
+  }
+
+  Future<void> _toggleActive({required bool activate}) async {
+    final l10n = AppLocalizations.of(context);
+    if (!mounted) return;
+    setState(() => _isMutating = true);
     try {
-      final user = await _adminService.activateUser(_user.id);
+      final updated = activate
+          ? await _adminService.activateUser(_user.id)
+          : await _adminService.deactivateUser(_user.id);
       if (!mounted) return;
-      setState(() => _user = user);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.activateUserSuccess),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      }
-    } on AdminException catch (e) {
-      if (!mounted) return;
-      if (e.statusCode == 401) {
-        context.read<AuthController>().logout(showLoginPage: true);
-        return;
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.activateUserFailed),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    } catch (_) {
-      if (!mounted) return;
+      setState(() {
+        _user = _user.copyWith(role: updated.role, isActive: updated.isActive);
+      });
+      widget.onUserUpdated?.call(_user);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(l10n.activateUserFailed),
-          backgroundColor: Colors.red,
+          content: Text(
+            activate ? l10n.activateUserSuccess : l10n.deactivateUserSuccess,
+          ),
+          duration: const Duration(seconds: 2),
         ),
       );
+    } on AdminException catch (e) {
+      await _handleMutationError(
+        e,
+        fallbackMessage: activate
+            ? l10n.activateUserFailed
+            : l10n.deactivateUserFailed,
+      );
+    } catch (_) {
+      if (!mounted) return;
+      showErrorSnackBar(
+        context,
+        activate ? l10n.activateUserFailed : l10n.deactivateUserFailed,
+      );
     } finally {
-      if (mounted) setState(() => _isToggling = false);
+      if (mounted) setState(() => _isMutating = false);
     }
   }
 
-  /// Deactivates the user via `POST /admin/users/{id}/inactive`.
-  Future<void> _deactivateUser() async {
+  Future<void> _promoteToQuestionAdmin() async {
     final l10n = AppLocalizations.of(context);
-    if (!mounted || _isToggling) return;
-    setState(() => _isToggling = true);
+    if (_user.role != UserRole.user || _isMutating) return;
+    final confirmed = await _confirm(
+      title: l10n.promoteToQuestionAdmin,
+      message: l10n.promoteUserConfirm(_user.username),
+      confirmationLabel: l10n.promoteToQuestionAdmin,
+    );
+    if (!confirmed || !mounted) return;
+
+    setState(() => _isMutating = true);
     try {
-      final user = await _adminService.deactivateUser(_user.id);
+      final promotion = await _adminService.promoteToQuestionAdmin(_user.id);
       if (!mounted) return;
-      setState(() => _user = user);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.deactivateUserSuccess),
-            duration: const Duration(seconds: 2),
-          ),
-        );
-      }
+      setState(() => _user = _user.copyWith(role: promotion.role));
+      // Only the target row changes; the operator's own token/role is untouched.
+      widget.onUserUpdated?.call(_user);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(l10n.promoteUserSuccess(_user.username)),
+          duration: const Duration(seconds: 6),
+        ),
+      );
     } on AdminException catch (e) {
       if (!mounted) return;
-      if (e.statusCode == 401) {
-        context.read<AuthController>().logout(showLoginPage: true);
-        return;
-      }
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(l10n.deactivateUserFailed),
-            backgroundColor: Colors.red,
-          ),
-        );
+      if (e.statusCode == 409) {
+        showErrorSnackBar(context, l10n.promoteUserConflict);
+        await _loadUserDetails();
+      } else {
+        await _handleMutationError(e, fallbackMessage: l10n.promoteUserFailed);
       }
     } catch (_) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(l10n.deactivateUserFailed),
-          backgroundColor: Colors.red,
-        ),
-      );
+      showErrorSnackBar(context, l10n.promoteUserFailed);
     } finally {
-      if (mounted) setState(() => _isToggling = false);
+      if (mounted) setState(() => _isMutating = false);
     }
+  }
+
+  Future<void> _handleMutationError(
+    AdminException e, {
+    required String fallbackMessage,
+  }) async {
+    if (!mounted) return;
+    if (e.statusCode == 401) {
+      context.read<AuthController>().logout(showLoginPage: true);
+      return;
+    }
+    if (e.statusCode == 423) return;
+    if (e.statusCode == 404) {
+      widget.onUserRemoved?.call();
+      Navigator.of(context).pop();
+      return;
+    }
+    if (e.statusCode == 403) {
+      setState(() {
+        _isForbidden = true;
+        _errorMessage = AppLocalizations.of(context).notAuthorizedMessage;
+      });
+      // Reconcile only when `/me` reports a different role; a correct-role
+      // 403 never causes an automatic refresh loop.
+      await context.read<AuthController>().loadUserDetails();
+      return;
+    }
+    showErrorSnackBar(
+      context,
+      e.message.isNotEmpty ? e.message : fallbackMessage,
+    );
   }
 
   @override
   Widget build(BuildContext context) {
+    final auth = context.watch<AuthController>();
+    if (auth.isAccountLocked) return const AccountLockedPage();
+    if (!auth.isAuthenticated) return const LoginPage();
+    if (!auth.isSuperAdmin || _isForbidden) {
+      return NotAuthorizedPage(
+        message: _errorMessage,
+        onRefreshed: () {
+          setState(() {
+            _isForbidden = false;
+            _errorMessage = null;
+          });
+          _loadUserDetails();
+        },
+      );
+    }
+
     final l10n = AppLocalizations.of(context);
     final colorScheme = Theme.of(context).colorScheme;
-
     return Scaffold(
       appBar: AppBar(
         backgroundColor: colorScheme.surface,
@@ -208,9 +326,8 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
           : SingleChildScrollView(
               padding: const EdgeInsets.all(24),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  // Avatar and name
                   Center(
                     child: Column(
                       children: [
@@ -229,64 +346,58 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
                           style: Theme.of(context).textTheme.headlineSmall
                               ?.copyWith(fontWeight: FontWeight.w600),
                         ),
-                        const SizedBox(height: 4),
-                        if (_user.isAdmin)
-                          Chip(
-                            label: Text(l10n.isAdminLabel),
-                            labelStyle: const TextStyle(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 12,
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: [
+                            Chip(
+                              label: Text(userRoleLabel(l10n, _user.role)),
+                              backgroundColor: colorScheme.primaryContainer,
+                              visualDensity: VisualDensity.compact,
                             ),
-                            backgroundColor: colorScheme.primaryContainer,
-                            visualDensity: VisualDensity.compact,
-                          ),
-                        const SizedBox(width: 8),
-                        Chip(
-                          label: Text(
-                            _user.isActive
-                                ? l10n.adminUserActiveStatus
-                                : l10n.adminUserInactiveStatus,
-                          ),
-                          labelStyle: const TextStyle(
-                            fontWeight: FontWeight.w600,
-                            fontSize: 12,
-                          ),
-                          backgroundColor: _user.isActive
-                              ? Colors.green.shade100
-                              : Colors.red.shade100,
-                          visualDensity: VisualDensity.compact,
+                            Chip(
+                              label: Text(
+                                _user.isActive
+                                    ? l10n.adminUserActiveStatus
+                                    : l10n.adminUserInactiveStatus,
+                              ),
+                              backgroundColor: _user.isActive
+                                  ? Colors.green.shade100
+                                  : Colors.red.shade100,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
                         ),
                       ],
                     ),
                   ),
                   const SizedBox(height: 24),
-
-                  // Activate / Deactivate buttons
-                  if (!_user.isActive || !_user.isAdmin) ...[
-                    Row(
-                      children: [
-                        if (_user.isActive)
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _isToggling ? null : _deactivateUser,
-                              icon: const Icon(Icons.block_outlined),
-                              label: Text(l10n.deactivateUser),
-                            ),
-                          ),
-                        if (!_user.isActive)
-                          Expanded(
-                            child: FilledButton.icon(
-                              onPressed: _isToggling ? null : _activateUser,
-                              icon: const Icon(Icons.check_circle_outline),
-                              label: Text(l10n.activateUser),
-                            ),
-                          ),
-                      ],
+                  FilledButton.icon(
+                    onPressed: _isMutating
+                        ? null
+                        : _user.isActive
+                        ? _deactivateUser
+                        : _activateUser,
+                    icon: Icon(
+                      _user.isActive
+                          ? Icons.block_outlined
+                          : Icons.check_circle_outline,
                     ),
-                    const SizedBox(height: 24),
+                    label: Text(
+                      _user.isActive ? l10n.deactivateUser : l10n.activateUser,
+                    ),
+                  ),
+                  if (_user.role == UserRole.user) ...[
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      onPressed: _isMutating ? null : _promoteToQuestionAdmin,
+                      icon: const Icon(Icons.upgrade_outlined),
+                      label: Text(l10n.promoteToQuestionAdmin),
+                    ),
                   ],
-
-                  // Details card
+                  const SizedBox(height: 24),
                   Card(
                     elevation: 0,
                     shape: RoundedRectangleBorder(
@@ -322,9 +433,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
                             context,
                             Icons.cake_outlined,
                             l10n.birthYearLabel,
-                            _user.birthYear != null
-                                ? _user.birthYear.toString()
-                                : l10n.notAvailable,
+                            _user.birthYear?.toString() ?? l10n.notAvailable,
                           ),
                           const Divider(height: 24),
                           _buildDetailRow(
@@ -350,13 +459,7 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
                             Icons.map_outlined,
                             l10n.regionLabel,
                             _user.region != null
-                                ? (() {
-                                    final auth = context.read<AuthController>();
-                                    for (final r in auth.regions) {
-                                      if (r.code == _user.region) return r.name;
-                                    }
-                                    return _user.region!;
-                                  })()
+                                ? _regionLabel(_user.region!)
                                 : l10n.notAvailable,
                           ),
                         ],
@@ -367,6 +470,14 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
               ),
             ),
     );
+  }
+
+  String _regionLabel(String region) {
+    final auth = context.read<AuthController>();
+    for (final candidate in auth.regions) {
+      if (candidate.code == region) return candidate.name;
+    }
+    return region;
   }
 
   Widget _buildDetailRow(
@@ -404,16 +515,11 @@ class _AdminUserDetailPageState extends State<AdminUserDetailPage> {
   }
 }
 
-/// Converts a gender code from the backend to a human-readable label.
 String _genderLabel(String gender, AppLocalizations l10n) {
-  switch (gender) {
-    case 'm':
-      return l10n.genderMale;
-    case 'w':
-      return l10n.genderFemale;
-    case 'd':
-      return l10n.genderDiverse;
-    default:
-      return gender;
-  }
+  return switch (gender) {
+    'm' => l10n.genderMale,
+    'w' => l10n.genderFemale,
+    'd' => l10n.genderDiverse,
+    _ => gender,
+  };
 }

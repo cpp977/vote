@@ -307,7 +307,18 @@
   "profileUpdateSuccess": "Profil erfolgreich aktualisiert",
   "profileUpdateFailed": "Profil konnte nicht aktualisiert werden: {error}",
   "deleteAccountFailed": "Konto konnte nicht gelöscht werden: {error}",
-  "isAdminLabel": "Administrator",
+  "roleLabel": "Rolle",
+  "userRoleUser": "Benutzer",
+  "userRoleQuestionAdmin": "Fragen-Administrator",
+  "userRoleSuperAdmin": "Super-Administrator",
+  "userRoleUnknown": "Unbekannt",
+  "notAuthorizedTitle": "Nicht berechtigt",
+  "notAuthorizedMessage": "Deine aktuelle Rolle erlaubt keinen Zugriff auf diesen Bereich.",
+  "backToQuestions": "Zurück zu den Fragen",
+  "refreshSession": "Sitzung aktualisieren",
+  "accountLockedTitle": "Konto gesperrt",
+  "accountLockedMessage": "Dein Konto wurde gesperrt. Bitte kontaktiere den Support, um den Zugriff wiederherzustellen.",
+  "goToLogin": "Zur Anmeldung",
   "yes": "Ja",
 
   "questions": "Fragen",
@@ -360,6 +371,8 @@
   "answerSuggestionReviewFailed": "Der Antwortvorschlag konnte nicht geprüft werden",
 
   "adminReviewQueue": "Freigabewarteschlange",
+  "reviewFilterLabel": "Prüfungen nach Status filtern",
+  "reviewFilterAll": "Alle Prüfungen",
   "adminSubmissionsEmpty": "Es gibt keine Einreichungen zu prüfen.",
   "adminSubmissionsLoadFailed": "Einreichungen konnten nicht geladen werden",
   "approve": "Freigeben",
@@ -486,6 +499,54 @@
   "deactivateUserFailed": "Deaktivieren fehlgeschlagen",
   "@deactivateUserFailed": {
     "description": "Error message shown when deactivating a user fails."
+  },
+  "activateUserConfirm": "{username} aktivieren?",
+  "@activateUserConfirm": {
+    "description": "Confirmation shown before activating a user.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "deactivateUserConfirm": "{username} deaktivieren? Bei geschützten Anfragen erhält der Benutzer dann Konto-sperrt-Antworten.",
+  "@deactivateUserConfirm": {
+    "description": "Confirmation shown before deactivating a user, including self-deactivation.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteToQuestionAdmin": "Zum Fragen-Administrator befördern",
+  "@promoteToQuestionAdmin": {
+    "description": "Button that promotes a regular user to question administrator."
+  },
+  "promoteUserConfirm": "{username} zum Fragen-Administrator befördern?",
+  "@promoteUserConfirm": {
+    "description": "Confirmation shown before promoting a regular user.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteUserSuccess": "{username} ist jetzt Fragen-Administrator. Die neuen Berechtigungen gelten erst nach erneuter Anmeldung oder Aktualisierung der Sitzung.",
+  "@promoteUserSuccess": {
+    "description": "Success message explaining the target user's token snapshot.",
+    "placeholders": {
+      "username": {
+        "type": "String"
+      }
+    }
+  },
+  "promoteUserFailed": "Befördern fehlgeschlagen",
+  "@promoteUserFailed": {
+    "description": "Error shown when promotion fails."
+  },
+  "promoteUserConflict": "Dieser Benutzer kann nicht befördert werden. Die Benutzerdetails werden aktualisiert.",
+  "@promoteUserConflict": {
+    "description": "Error shown when promotion conflicts with the target's current role."
   },
 
   "configuration": "Konfiguration",

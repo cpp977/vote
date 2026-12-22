@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -9,9 +9,13 @@ import 'package:vote/controllers/auth_controller.dart';
 import 'package:vote/controllers/configuration_controller.dart';
 import 'package:vote/controllers/maintenance_schedule_controller.dart';
 import 'package:vote/l10n/app_localizations.dart';
+import 'package:vote/models/auth_models.dart';
 import 'package:vote/models/maintenance_window.dart';
 import 'package:vote/pages/admin_maintenance_page.dart';
+import 'package:vote/pages/login_page.dart';
+import 'package:vote/pages/not_authorized_page.dart';
 import 'package:vote/services/admin_service.dart';
+import 'package:vote/utils/maintenance_period.dart';
 import 'package:vote/widgets/maintenance_window_dialog.dart';
 
 /// A window that has not opened yet.
@@ -43,6 +47,64 @@ void main() {
   });
 
   group('AdminMaintenancePage', () {
+    testWidgets('regular user is not authorized and makes no admin calls', (
+      tester,
+    ) async {
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        auth: _FakeAuthController(role: UserRole.user),
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsOneWidget);
+      expect(admin.callCount, 0);
+    });
+
+    testWidgets('question admin is not authorized and makes no admin calls', (
+      tester,
+    ) async {
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        auth: _FakeAuthController(role: UserRole.questionAdmin),
+      );
+
+      expect(find.byType(NotAuthorizedPage), findsOneWidget);
+      expect(admin.callCount, 0);
+    });
+
+    testWidgets('missing session shows login and makes no admin calls', (
+      tester,
+    ) async {
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        auth: _FakeAuthController(authenticated: false, role: null),
+        textScale: 0.5,
+      );
+
+      expect(find.byType(LoginPage), findsOneWidget);
+      expect(find.byType(NotAuthorizedPage), findsNothing);
+      expect(admin.callCount, 0);
+    });
+
+    testWidgets(
+      'forbidden list shows not authorized without logout or refresh',
+      (tester) async {
+        final _FakeAuthController auth = _FakeAuthController();
+        final _FakeAdminService admin = await _pumpPage(
+          tester,
+          loadFailure: const AdminException('Forbidden', 403),
+          auth: auth,
+        );
+        await tester.pump();
+
+        expect(find.byType(NotAuthorizedPage), findsOneWidget);
+        expect(auth.logoutCalls, 0);
+        expect(auth.refreshCalls, 0);
+        expect(auth.sessionSyncCalls, 0);
+        expect(auth.showLoginPage, isFalse);
+        expect(admin.includePastRequests, <bool>[false]);
+      },
+    );
+
     testWidgets('shows every window with its status', (tester) async {
       await _pumpPage(
         tester,
@@ -187,6 +249,197 @@ void main() {
       );
     });
 
+    testWidgets(
+      'reopens a rejected update with its values and accepts a correction',
+      (tester) async {
+        final DateTime now = DateTime.now();
+        final DateTime rejectedStartsAt = DateTime(
+          now.year,
+          now.month,
+          15,
+          10,
+          15,
+        );
+        final DateTime rejectedEndsAt = DateTime(
+          now.year,
+          now.month,
+          16,
+          12,
+          45,
+        );
+        const String message = 'The backend rejected this period.';
+        final _FakeAdminService admin = await _pumpPage(
+          tester,
+          windows: <MaintenanceWindow>[
+            MaintenanceWindow(
+              id: 31,
+              startsAt: rejectedStartsAt.toUtc(),
+              endsAt: rejectedEndsAt.toUtc(),
+            ),
+          ],
+          saveFailureQueue: <AdminException>[
+            const AdminException(message, 400),
+          ],
+        );
+
+        await tester.tap(find.text('Edit'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        expect(admin.updated, hasLength(1));
+        expect(
+          admin.updated.single.startsAt.microsecondsSinceEpoch,
+          rejectedStartsAt.microsecondsSinceEpoch,
+        );
+        expect(
+          admin.updated.single.endsAt.microsecondsSinceEpoch,
+          rejectedEndsAt.microsecondsSinceEpoch,
+        );
+
+        final Finder dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(
+          find.descendant(of: dialog, matching: find.text('Edit window')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: dialog, matching: find.text(message)),
+          findsOneWidget,
+        );
+        final MaterialLocalizations material = MaterialLocalizations.of(
+          tester.element(dialog),
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text(
+              formatMaintenanceInstant(material, rejectedStartsAt),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text(
+              formatMaintenanceInstant(material, rejectedEndsAt),
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        // Correct only the start. Confirming the pickers keeps its time and
+        // leaves the rejected end untouched.
+        final Finder startRow = find.ancestor(
+          of: find.text('Starts'),
+          matching: find.byType(InkWell),
+        );
+        await tester.ensureVisible(startRow);
+        await tester.pumpAndSettle();
+        await tester.tap(startRow);
+        await tester.pumpAndSettle();
+        final Finder datePicker = find.byType(DatePickerDialog);
+        await tester.tap(
+          find.descendant(of: datePicker, matching: find.text('14')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(of: datePicker, matching: find.text('OK')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.descendant(
+            of: find.byType(TimePickerDialog),
+            matching: find.text('OK'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        final DateTime correctedStartsAt = DateTime(
+          now.year,
+          now.month,
+          14,
+          rejectedStartsAt.hour,
+          rejectedStartsAt.minute,
+        );
+        expect(admin.updated, hasLength(2));
+        expect(admin.updated[1].id, 31);
+        expect(
+          admin.updated[1].startsAt.microsecondsSinceEpoch,
+          correctedStartsAt.microsecondsSinceEpoch,
+        );
+        expect(
+          admin.updated[1].endsAt.microsecondsSinceEpoch,
+          rejectedEndsAt.microsecondsSinceEpoch,
+        );
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'cancelling the editor reopened after a 400 does not save again',
+      (tester) async {
+        const String message = 'Choose a future start.';
+        final _FakeAdminService admin = await _pumpPage(
+          tester,
+          saveFailureQueue: <AdminException>[
+            const AdminException(message, 400),
+          ],
+        );
+
+        await tester.tap(find.byType(FloatingActionButton));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+
+        expect(admin.created, hasLength(1));
+        final MaintenanceWindowPeriod rejected = admin.created.single;
+        final Finder dialog = find.byType(AlertDialog);
+        expect(dialog, findsOneWidget);
+        expect(
+          find.descendant(of: dialog, matching: find.text(message)),
+          findsOneWidget,
+        );
+        final MaterialLocalizations material = MaterialLocalizations.of(
+          tester.element(dialog),
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text(
+              formatMaintenanceInstant(material, rejected.startsAt),
+            ),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: dialog,
+            matching: find.text(
+              formatMaintenanceInstant(material, rejected.endsAt),
+            ),
+          ),
+          findsOneWidget,
+        );
+
+        await tester.tap(
+          find.descendant(
+            of: dialog,
+            matching: find.widgetWithText(TextButton, 'Cancel'),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(admin.created, hasLength(1));
+        expect(admin.updated, isEmpty);
+        expect(admin.includePastRequests, <bool>[false]);
+        expect(find.byType(AlertDialog), findsNothing);
+      },
+    );
+
     testWidgets('explains when the list cannot be loaded', (tester) async {
       await _pumpPage(tester, loadFailure: const AdminException('boom', 500));
 
@@ -208,12 +461,13 @@ void main() {
     testWidgets('logs the user out when the list is unauthorized', (
       tester,
     ) async {
-      final AuthController auth = AuthController();
+      final _FakeAuthController auth = _FakeAuthController();
 
       await _pumpPage(
         tester,
         loadFailure: const AdminException('Unauthorized', 401),
         auth: auth,
+        textScale: 0.5,
       );
 
       expect(auth.showLoginPage, isTrue);
@@ -230,6 +484,52 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(schedule.refreshes, 1);
+    });
+
+    testWidgets('refreshes both lists after a create conflict', (tester) async {
+      final _FakeScheduleController schedule = _FakeScheduleController();
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        saveFailure: const AdminException('Overlapping window', 409),
+        schedule: schedule,
+      );
+      expect(admin.includePastRequests, <bool>[false]);
+
+      await tester.tap(find.byType(FloatingActionButton));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+
+      expect(admin.includePastRequests, <bool>[false, false]);
+      expect(schedule.refreshes, 1);
+      expect(find.text('Overlapping window'), findsOneWidget);
+    });
+
+    testWidgets('refreshes both lists after cancelling a missing window', (
+      tester,
+    ) async {
+      final _FakeScheduleController schedule = _FakeScheduleController();
+      final _FakeAdminService admin = await _pumpPage(
+        tester,
+        windows: <MaintenanceWindow>[_upcoming(id: 26)],
+        cancelFailure: const AdminException('Already cancelled', 404),
+        schedule: schedule,
+      );
+      expect(admin.includePastRequests, <bool>[false]);
+
+      await tester.tap(find.text('Cancel window'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(TextButton, 'Cancel window'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(admin.includePastRequests, <bool>[false, false]);
+      expect(schedule.refreshes, 1);
+      expect(find.text('Already cancelled'), findsOneWidget);
     });
 
     testWidgets('opens the editor when the card itself is tapped', (
@@ -287,12 +587,13 @@ void main() {
     testWidgets('logs the user out when a cancellation is unauthorized', (
       tester,
     ) async {
-      final AuthController auth = AuthController();
+      final _FakeAuthController auth = _FakeAuthController();
       await _pumpPage(
         tester,
         windows: <MaintenanceWindow>[_upcoming(id: 23)],
         cancelFailure: const AdminException('Unauthorized', 401),
         auth: auth,
+        textScale: 0.5,
       );
 
       await tester.tap(find.text('Cancel window'));
@@ -357,11 +658,12 @@ void main() {
     testWidgets('logs the user out when saving is unauthorized', (
       tester,
     ) async {
-      final AuthController auth = AuthController();
+      final _FakeAuthController auth = _FakeAuthController();
       await _pumpPage(
         tester,
         saveFailure: const AdminException('Unauthorized', 401),
         auth: auth,
+        textScale: 0.5,
       );
 
       await tester.tap(find.byType(FloatingActionButton));
@@ -399,13 +701,15 @@ void main() {
 
 /// Pumps the page and returns the [AdminService] the fake records calls in.
 ///
-/// [auth] can be supplied so the caller can inspect it, which the test for the
-/// unauthorized answer needs.
+/// The default session is an authenticated super admin. [auth] can be supplied
+/// to select another role or inspect logout and refresh behavior. Routing tests
+/// reduce [textScale] to isolate them from LoginPage's registration-row overflow.
 Future<_FakeAdminService> _pumpPage(
   WidgetTester tester, {
   List<MaintenanceWindow> windows = const <MaintenanceWindow>[],
   AdminException? loadFailure,
   AdminException? saveFailure,
+  List<AdminException> saveFailureQueue = const <AdminException>[],
   AdminException? cancelFailure,
   Object? loadThrow,
   Object? saveThrow,
@@ -413,18 +717,20 @@ Future<_FakeAdminService> _pumpPage(
   Completer<void>? cancelGate,
   MaintenanceScheduleController? schedule,
   AuthController? auth,
+  double textScale = 1.0,
 }) async {
   final _FakeAdminService admin = _FakeAdminService(
     windows: windows,
     loadFailure: loadFailure,
     saveFailure: saveFailure,
+    saveFailureQueue: saveFailureQueue,
     cancelFailure: cancelFailure,
     loadThrow: loadThrow,
     saveThrow: saveThrow,
     cancelThrow: cancelThrow,
     cancelGate: cancelGate,
   );
-  final AuthController controller = auth ?? AuthController();
+  final AuthController controller = auth ?? _FakeAuthController();
 
   await tester.pumpWidget(
     MultiProvider(
@@ -438,6 +744,12 @@ Future<_FakeAdminService> _pumpPage(
         locale: const Locale('en'),
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
+        builder: (BuildContext context, Widget? child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(textScaler: TextScaler.linear(textScale)),
+          child: child!,
+        ),
         home: AdminMaintenancePage(
           onNavigate: (_, _) {},
           adminService: admin,
@@ -451,22 +763,74 @@ Future<_FakeAdminService> _pumpPage(
   return admin;
 }
 
+/// [AuthController] with an explicit session role and no backend session.
+class _FakeAuthController extends AuthController {
+  _FakeAuthController({
+    this.role = UserRole.superAdmin,
+    this.authenticated = true,
+  });
+
+  @override
+  final UserRole? role;
+  bool authenticated;
+  bool _showLoginPage = false;
+
+  int logoutCalls = 0;
+  int refreshCalls = 0;
+  int sessionSyncCalls = 0;
+
+  @override
+  bool get isAuthenticated => authenticated;
+
+  @override
+  bool get showLoginPage => _showLoginPage;
+
+  @override
+  bool get canModerateQuestions =>
+      role == UserRole.questionAdmin || role == UserRole.superAdmin;
+
+  @override
+  bool get isSuperAdmin => role == UserRole.superAdmin;
+
+  @override
+  Future<void> logout({bool showLoginPage = false}) async {
+    logoutCalls++;
+    authenticated = false;
+    _showLoginPage = showLoginPage;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> refreshSession() async {
+    refreshCalls++;
+    return false;
+  }
+
+  @override
+  Future<bool> syncSessionFromStorage() async {
+    sessionSyncCalls++;
+    return authenticated;
+  }
+}
+
 /// [AdminService] recording the maintenance calls it receives.
 class _FakeAdminService extends AdminService {
   _FakeAdminService({
     this.windows = const <MaintenanceWindow>[],
     this.loadFailure,
     this.saveFailure,
+    List<AdminException> saveFailureQueue = const <AdminException>[],
     this.cancelFailure,
     this.loadThrow,
     this.saveThrow,
     this.cancelThrow,
     this.cancelGate,
-  });
+  }) : saveFailureQueue = List<AdminException>.of(saveFailureQueue);
 
   List<MaintenanceWindow> windows;
   AdminException? loadFailure;
   AdminException? saveFailure;
+  final List<AdminException> saveFailureQueue;
   AdminException? cancelFailure;
 
   /// Non-[AdminException] errors, standing in for an unexpected failure such as
@@ -483,6 +847,12 @@ class _FakeAdminService extends AdminService {
   final List<MaintenanceWindowPeriod> created = <MaintenanceWindowPeriod>[];
   final List<_UpdatedWindow> updated = <_UpdatedWindow>[];
   final List<int> cancelled = <int>[];
+
+  int get callCount =>
+      includePastRequests.length +
+      created.length +
+      updated.length +
+      cancelled.length;
 
   @override
   Future<List<MaintenanceWindow>> getMaintenanceWindows({
@@ -508,6 +878,7 @@ class _FakeAdminService extends AdminService {
     created.add(period);
     final Object? thrown = saveThrow;
     if (thrown != null) throw thrown;
+    if (saveFailureQueue.isNotEmpty) throw saveFailureQueue.removeAt(0);
     final AdminException? failure = saveFailure;
     if (failure != null) throw failure;
     return MaintenanceWindow(id: 90, startsAt: startsAt, endsAt: endsAt);
@@ -522,6 +893,7 @@ class _FakeAdminService extends AdminService {
     updated.add(_UpdatedWindow(id, startsAt, endsAt));
     final Object? thrown = saveThrow;
     if (thrown != null) throw thrown;
+    if (saveFailureQueue.isNotEmpty) throw saveFailureQueue.removeAt(0);
     final AdminException? failure = saveFailure;
     if (failure != null) throw failure;
     return MaintenanceWindow(id: id, startsAt: startsAt, endsAt: endsAt);

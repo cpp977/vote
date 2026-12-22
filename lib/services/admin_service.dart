@@ -73,7 +73,7 @@ class AdminService {
           .map((e) => Submission.fromJson(e as Map<String, dynamic>))
           .toList();
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
@@ -143,7 +143,7 @@ class AdminService {
           .map((e) => AnswerSubmission.fromJson(e as Map<String, dynamic>))
           .toList();
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
@@ -172,18 +172,20 @@ class AdminService {
 
   /// Lists all registered users via `GET /admin/users`.
   ///
-  /// Returns a list of [User] objects containing at least `id` and
-  /// `username`. Throws [AdminException] on failure (including `401`/`403`).
-  Future<List<User>> getUsers() async {
+  /// Returns the limited [AdminUserListItem] shapes exposed by this endpoint.
+  /// Throws [AdminException] on failure (including `401`/`403`).
+  Future<List<AdminUserListItem>> getUsers() async {
     final response = await _authMiddleware.get(
       '${ApiConfig.baseUrl}/admin/users',
     );
     if (response.statusCode == 200) {
       final List<dynamic> data =
           (jsonDecode(response.body) as List?) ?? <dynamic>[];
-      return data.map((e) => User.fromJson(e as Map<String, dynamic>)).toList();
+      return data
+          .map((e) => AdminUserListItem.fromJson(e as Map<String, dynamic>))
+          .toList();
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
@@ -201,7 +203,7 @@ class AdminService {
     if (response.statusCode == 200) {
       return User.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else {
@@ -233,6 +235,36 @@ class AdminService {
     );
   }
 
+  /// Promotes a regular user to question administrator.
+  ///
+  /// This super-admin-only endpoint deliberately has no request body or generic
+  /// role parameter. The target must log in again or refresh before its new
+  /// permissions appear in its access-token snapshot.
+  Future<AdminUserPromotion> promoteToQuestionAdmin(String id) async {
+    final response = await _authMiddleware.post(
+      '${ApiConfig.baseUrl}/admin/users/$id/question-admin',
+    );
+    if (response.statusCode == 200) {
+      final promotion = AdminUserPromotion.fromJson(
+        jsonDecode(response.body) as Map<String, dynamic>,
+      );
+      if (promotion.role != UserRole.questionAdmin) {
+        throw AdminException(
+          'The server did not return a question-admin role',
+          response.statusCode,
+        );
+      }
+      return promotion;
+    } else if (response.statusCode == 401 || response.statusCode == 403) {
+      throw AdminException('Unauthorized', response.statusCode);
+    } else if (response.statusCode == 404) {
+      throw const AdminException('Not found', 404);
+    } else {
+      // In particular, preserve 409 for a stale/super-admin target.
+      throw AdminException(_parseError(response), response.statusCode);
+    }
+  }
+
   /// Deletes the question with the given [id] via
   /// `POST /admin/questions/{id}/delete`.
   ///
@@ -244,7 +276,7 @@ class AdminService {
     if (response.statusCode == 200 || response.statusCode == 204) {
       return;
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else {
@@ -265,7 +297,7 @@ class AdminService {
     if (response.statusCode == 200) {
       return;
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else if (response.statusCode == 400) {
@@ -297,7 +329,7 @@ class AdminService {
         response.body.isEmpty ? null : jsonDecode(response.body),
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
@@ -359,7 +391,7 @@ class AdminService {
     if (response.statusCode == 200 || response.statusCode == 204) {
       return;
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else {
       throw AdminException(_parseError(response), response.statusCode);
     }
@@ -380,7 +412,7 @@ class AdminService {
   /// precise reason, which is what the administrator has to act on.
   MaintenanceWindow _parseWindow(http.Response response) {
     if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     }
     if (response.statusCode != 200 && response.statusCode != 201) {
       throw AdminException(_parseError(response), response.statusCode);
@@ -405,7 +437,7 @@ class AdminService {
     if (response.statusCode == 200) {
       return User.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else {
@@ -427,7 +459,7 @@ class AdminService {
         jsonDecode(response.body) as Map<String, dynamic>,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else {
@@ -443,7 +475,7 @@ class AdminService {
         jsonDecode(response.body) as Map<String, dynamic>,
       );
     } else if (response.statusCode == 401 || response.statusCode == 403) {
-      throw const AdminException('Unauthorized', 401);
+      throw AdminException('Unauthorized', response.statusCode);
     } else if (response.statusCode == 404) {
       throw const AdminException('Not found', 404);
     } else {

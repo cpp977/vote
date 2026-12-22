@@ -1,6 +1,113 @@
 /// Authentication-related data models for the Vote backend.
 library;
 
+import 'dart:convert';
+
+/// The three roles issued by the backend.
+///
+/// Parsing is deliberately fail-closed: a missing, malformed, or unknown role
+/// returns `null` and must never be treated as an administrative role.
+enum UserRole {
+  user('user'),
+  questionAdmin('question_admin'),
+  superAdmin('super_admin');
+
+  const UserRole(this.wireName);
+
+  /// The exact string used by backend JSON and JWT claims.
+  final String wireName;
+
+  static UserRole? tryParse(Object? value) {
+    if (value is! String) return null;
+    for (final role in UserRole.values) {
+      if (role.wireName == value) return role;
+    }
+    return null;
+  }
+}
+
+/// Whether [role] may access question and answer-submission moderation.
+bool canModerateQuestions(UserRole? role) =>
+    role == UserRole.questionAdmin || role == UserRole.superAdmin;
+
+/// Whether [role] may access user and maintenance administration.
+bool isSuperAdmin(UserRole? role) => role == UserRole.superAdmin;
+
+/// Claims in a backend access token that are relevant to frontend state.
+///
+/// JWT decoding is used only for navigation and session restoration. Backend
+/// responses remain the authorization authority.
+class AccessTokenClaims {
+  final String sub;
+  final String username;
+  final UserRole role;
+  final bool isActive;
+  final String type;
+  final int exp;
+
+  const AccessTokenClaims({
+    required this.sub,
+    required this.username,
+    required this.role,
+    required this.isActive,
+    required this.type,
+    required this.exp,
+  });
+
+  /// Decodes a JWT payload, returning `null` for malformed or legacy tokens.
+  static AccessTokenClaims? tryFromJwt(String token) {
+    try {
+      final parts = token.split('.');
+      if (parts.length != 3) return null;
+      final payload = jsonDecode(
+        utf8.decode(base64Url.decode(base64Url.normalize(parts[1]))),
+      );
+      if (payload is! Map<String, dynamic>) return null;
+      return tryFromJson(payload);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Builds claims only when every required claim has a valid type and value.
+  static AccessTokenClaims? tryFromJson(Map<String, dynamic> json) {
+    final sub = json['sub'];
+    final username = json['username'];
+    final role = UserRole.tryParse(json['role']);
+    final isActive = json['is_active'];
+    final type = json['type'];
+    final exp = json['exp'];
+    if (sub is! String ||
+        sub.isEmpty ||
+        username is! String ||
+        username.isEmpty ||
+        role == null ||
+        isActive is! bool ||
+        type != 'access' ||
+        exp is! num) {
+      return null;
+    }
+    return AccessTokenClaims(
+      sub: sub,
+      username: username,
+      role: role,
+      isActive: isActive,
+      type: type,
+      exp: exp.toInt(),
+    );
+  }
+
+  /// Whether this access token has expired at [now].
+  bool isExpired({DateTime? now}) {
+    final currentTime = now ?? DateTime.now();
+    final expiration = DateTime.fromMillisecondsSinceEpoch(
+      exp * 1000,
+      isUtc: true,
+    );
+    return !expiration.isAfter(currentTime);
+  }
+}
+
 /// Country model returned by the `GET /countries` endpoint.
 class Country {
   final String code;
@@ -165,28 +272,33 @@ class LogoutRequest {
   Map<String, dynamic> toJson() => {'refresh_token': refreshToken};
 }
 
-/// User model returned after registration.
+/// Current or detailed user profile returned by registration, `/me`, and the
+/// super-admin user-detail endpoint.
 class User {
   final String id;
   final String username;
   final String email;
+  final UserRole? role;
   final int? birthYear;
   final String? gender;
   final String? nationality;
   final String? region;
-  final bool isAdmin;
   final bool isActive;
+  final String? createdAt;
+  final String? updatedAt;
 
   const User({
     required this.id,
     required this.username,
     required this.email,
+    this.role,
     this.birthYear,
     this.gender,
     this.nationality,
     this.region,
-    this.isAdmin = false,
     this.isActive = true,
+    this.createdAt,
+    this.updatedAt,
   });
 
   factory User.fromJson(Map<String, dynamic> json) {
@@ -194,12 +306,100 @@ class User {
       id: json['id'] as String? ?? '',
       username: json['username'] as String? ?? '',
       email: json['email'] as String? ?? '',
+      role: UserRole.tryParse(json['role']),
       birthYear: json['birth_year'] as int?,
       gender: json['gender'] as String?,
       nationality: json['nationality'] as String?,
       region: json['region'] as String?,
-      isAdmin: json['is_admin'] as bool? ?? false,
       isActive: json['is_active'] as bool? ?? true,
+      createdAt: json['created_at'] as String?,
+      updatedAt: json['updated_at'] as String?,
+    );
+  }
+
+  /// Creates a copy with the mutable administrative fields replaced.
+  User copyWith({UserRole? role, bool? isActive}) {
+    return User(
+      id: id,
+      username: username,
+      email: email,
+      role: role ?? this.role,
+      birthYear: birthYear,
+      gender: gender,
+      nationality: nationality,
+      region: region,
+      isActive: isActive ?? this.isActive,
+      createdAt: createdAt,
+      updatedAt: updatedAt,
+    );
+  }
+}
+
+/// The intentionally limited user shape returned by `GET /admin/users`.
+///
+/// Email addresses and other profile fields are fetched separately through
+/// `GET /admin/users/{id}`.
+class AdminUserListItem {
+  final String id;
+  final String username;
+  final UserRole? role;
+  final bool isActive;
+
+  const AdminUserListItem({
+    required this.id,
+    required this.username,
+    required this.role,
+    required this.isActive,
+  });
+
+  factory AdminUserListItem.fromJson(Map<String, dynamic> json) {
+    return AdminUserListItem(
+      id: json['id'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      role: UserRole.tryParse(json['role']),
+      isActive: json['is_active'] as bool? ?? false,
+    );
+  }
+
+  factory AdminUserListItem.fromUser(User user) {
+    return AdminUserListItem(
+      id: user.id,
+      username: user.username,
+      role: user.role,
+      isActive: user.isActive,
+    );
+  }
+
+  AdminUserListItem copyWith({UserRole? role, bool? isActive}) {
+    return AdminUserListItem(
+      id: id,
+      username: username,
+      role: role ?? this.role,
+      isActive: isActive ?? this.isActive,
+    );
+  }
+}
+
+/// Success response from `POST /admin/users/{id}/question-admin`.
+class AdminUserPromotion {
+  final String id;
+  final String username;
+  final UserRole? role;
+  final String message;
+
+  const AdminUserPromotion({
+    required this.id,
+    required this.username,
+    required this.role,
+    required this.message,
+  });
+
+  factory AdminUserPromotion.fromJson(Map<String, dynamic> json) {
+    return AdminUserPromotion(
+      id: json['id'] as String? ?? '',
+      username: json['username'] as String? ?? '',
+      role: UserRole.tryParse(json['role']),
+      message: json['message'] as String? ?? '',
     );
   }
 }

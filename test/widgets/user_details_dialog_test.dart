@@ -3,14 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:vote/controllers/auth_controller.dart';
 import 'package:vote/l10n/app_localizations.dart';
 import 'package:vote/models/auth_models.dart';
 import 'package:vote/models/category_models.dart';
 import 'package:vote/services/auth_service.dart';
-import 'package:vote/services/token_storage.dart';
 import 'package:vote/widgets/user_details_dialog.dart';
 
 /// Reference data the dropdowns of the edit mode are filled with.
@@ -34,7 +32,7 @@ class _Profile {
     this.gender,
     this.nationality,
     this.region,
-    this.admin = false,
+    this.role = UserRole.user,
     this.countries = _countries,
     this.regions = _regions,
     this.detailsError,
@@ -48,7 +46,7 @@ class _Profile {
   final String? gender;
   final String? nationality;
   final String? region;
-  final bool admin;
+  final UserRole? role;
   final List<Country> countries;
   final List<Region> regions;
 
@@ -69,16 +67,12 @@ class _Profile {
     gender: gender,
     nationality: nationality,
     region: region,
-    isAdmin: admin,
+    role: role,
   );
 }
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-
-  setUp(() {
-    SharedPreferences.setMockInitialValues(<String, Object>{});
-  });
 
   group('UserDetailsDialog', () {
     testWidgets('shows the profile of the signed-in user', (tester) async {
@@ -92,8 +86,56 @@ void main() {
       // The stored codes are rendered as the names of the reference data.
       expect(find.text('Germany'), findsOneWidget);
       expect(find.text('Berlin'), findsOneWidget);
-      expect(find.text('Administrator'), findsOneWidget);
+      expect(find.text('Role'), findsOneWidget);
+      expect(find.text('Super admin'), findsOneWidget);
       expect(find.widgetWithText(TextButton, 'Close'), findsOneWidget);
+    });
+
+    testWidgets('shows localized read-only labels for the whole role matrix', (
+      tester,
+    ) async {
+      final Map<UserRole?, String> roleLabels = <UserRole?, String>{
+        UserRole.user: 'User',
+        UserRole.questionAdmin: 'Question admin',
+        UserRole.superAdmin: 'Super admin',
+        null: 'Unknown',
+      };
+
+      for (final MapEntry<UserRole?, String> entry in roleLabels.entries) {
+        await _pumpDialog(
+          tester,
+          profile: _Profile(username: 'role-user', role: entry.key),
+        );
+
+        expect(find.text('Role'), findsOneWidget);
+        expect(
+          find.text(entry.value),
+          findsOneWidget,
+          reason: 'role ${entry.key?.wireName ?? 'missing'}',
+        );
+        expect(find.byType(DropdownButtonFormField<UserRole>), findsNothing);
+        expect(find.text('Promote to question admin'), findsNothing);
+
+        await tester.tap(find.text('Close'));
+        await tester.pumpAndSettle();
+      }
+    });
+
+    testWidgets('shows Unknown for an unrecognized role', (tester) async {
+      await _pumpDialog(
+        tester,
+        profile: _Profile(
+          username: 'unknown-role',
+          role: UserRole.tryParse('unknown'),
+        ),
+      );
+
+      expect(find.text('Role'), findsOneWidget);
+      expect(find.text('Unknown'), findsOneWidget);
+      expect(find.text('User'), findsNothing);
+      expect(find.text('Question admin'), findsNothing);
+      expect(find.text('Super admin'), findsNothing);
+      expect(find.byType(DropdownButtonFormField<UserRole>), findsNothing);
     });
 
     testWidgets('falls back to a placeholder for an incomplete profile', (
@@ -103,14 +145,16 @@ void main() {
         tester,
         profile: const _Profile(
           username: 'bob',
+          role: null,
           detailsError: ApiException('unauthorized', 401),
         ),
       );
 
       // Only the name is known from the session: birth year, gender,
-      // nationality, region and email are not.
+      // nationality, region and email are not. A missing role fails closed.
       expect(find.text('Not available'), findsNWidgets(5));
-      expect(find.text('Administrator'), findsNothing);
+      expect(find.text('Unknown'), findsOneWidget);
+      expect(find.text('Super admin'), findsNothing);
     });
 
     testWidgets('shows the raw value when the reference data lacks it', (
@@ -155,8 +199,10 @@ void main() {
 
       expect(find.text('Edit Account Details'), findsOneWidget);
       expect(find.byType(DropdownButtonFormField<String>), findsNWidgets(3));
-      // The administrator badge is only shown to administrators.
-      expect(find.text('Administrator'), findsOneWidget);
+      // The role remains a read-only badge, not another form control.
+      expect(find.text('Super admin'), findsOneWidget);
+      expect(find.byType(DropdownButtonFormField<UserRole>), findsNothing);
+      expect(find.text('Promote to question admin'), findsNothing);
       expect(find.text('New Password'), findsOneWidget);
       expect(find.text('Confirm New Password'), findsOneWidget);
     });
@@ -405,21 +451,15 @@ Future<_FakeAuthService> _pumpDialog(
     gender: 'w',
     nationality: 'DE',
     region: 'DE-BE',
-    admin: true,
+    role: UserRole.superAdmin,
   ),
   bool settle = true,
 }) async {
   final _FakeAuthService service = _FakeAuthService(profile);
-  final AuthController controller = AuthController(
-    authService: service,
-    tokenStorage: _FakeTokenStorage(profile),
+  final _FakeAuthController controller = _FakeAuthController(
+    profile: profile,
+    service: service,
   );
-  // The same two calls the app makes at startup: the session restores the
-  // stored profile, `GET /me` completes it, and both public reference lists
-  // are loaded. A profile that never answers is left pending, which is what
-  // keeps the dialog on its progress indicator.
-  await controller.checkAuthStatus();
-  if (!profile.neverLoads) await controller.loadUserDetails();
 
   await tester.pumpWidget(
     MultiProvider(
@@ -499,41 +539,124 @@ Future<void> _pickDropdown(WidgetTester tester, int index, String label) async {
   await tester.pumpAndSettle();
 }
 
-/// [TokenStorage] answering from a canned session.
-class _FakeTokenStorage extends TokenStorage {
-  _FakeTokenStorage(this.profile);
+/// [AuthController] exposing a canned profile without restoring a real session.
+class _FakeAuthController extends AuthController {
+  _FakeAuthController({
+    required _Profile profile,
+    required _FakeAuthService service,
+  }) : _profile = profile,
+       _service = service,
+       _username = profile.username,
+       _email = profile.email,
+       _birthYear = profile.birthYear,
+       _gender = profile.gender,
+       _nationality = profile.nationality,
+       _region = profile.region,
+       _role = profile.role,
+       super(authService: service);
 
-  final _Profile profile;
+  final _Profile _profile;
+  final _FakeAuthService _service;
+  final UserRole? _role;
 
-  @override
-  Future<bool> hasTokens() async => true;
-
-  @override
-  Future<String?> getAccessToken() async => 'access-token';
-
-  @override
-  Future<String?> getUsername() async => profile.username;
-
-  @override
-  Future<String?> getEmail() async => profile.email;
-
-  @override
-  Future<int?> getBirthYear() async => profile.birthYear;
-
-  @override
-  Future<String?> getGender() async => profile.gender;
-
-  @override
-  Future<String?> getNationality() async => profile.nationality;
-
-  @override
-  Future<String?> getRegion() async => profile.region;
-
-  @override
-  Future<bool> getIsAdmin() async => profile.admin;
+  String? _username;
+  String? _email;
+  int? _birthYear;
+  String? _gender;
+  String? _nationality;
+  String? _region;
+  AuthError? _error;
+  bool _isLoading = false;
 
   @override
-  Future<Map<int, String>> getCategories() async => <int, String>{};
+  String? get username => _username;
+
+  @override
+  String? get email => _email;
+
+  @override
+  int? get birthYear => _birthYear;
+
+  @override
+  String? get gender => _gender;
+
+  @override
+  String? get nationality => _nationality;
+
+  @override
+  String? get region => _region;
+
+  @override
+  UserRole? get role => _role;
+
+  @override
+  List<Country> get countries => _profile.countries;
+
+  @override
+  List<Region> get regions => _profile.regions;
+
+  @override
+  AuthError? get error => _error;
+
+  @override
+  bool get isLoading => _isLoading;
+
+  @override
+  Future<bool> loadUserDetails() async {
+    try {
+      final User user = await _service.getCurrentUser('access-token');
+      _applyProfile(user);
+      notifyListeners();
+      return true;
+    } catch (_) {
+      // The dialog falls back to the profile values restored from the session.
+      return false;
+    }
+  }
+
+  @override
+  Future<bool> updateUser(UpdateUserRequest request) async {
+    _isLoading = true;
+    _error = null;
+    notifyListeners();
+    try {
+      final User user = await _service.updateCurrentUser(
+        'access-token',
+        request,
+      );
+      _applyProfile(user);
+      _email = request.email;
+      _gender = request.gender;
+      _nationality = request.nationality;
+      _region = request.region;
+      return true;
+    } on ApiException catch (error) {
+      _error = AuthError('profileUpdateFailed', error.message);
+      return false;
+    } catch (error) {
+      _error = AuthError('profileUpdateFailed', error.toString());
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  @override
+  void clearError() {
+    _error = null;
+    notifyListeners();
+  }
+
+  /// Applies mutable profile fields but keeps the role snapshot read-only.
+  void _applyProfile(User user) {
+    _username = user.username;
+    _email = user.email;
+    _birthYear = user.birthYear;
+    _gender = user.gender;
+    _nationality = user.nationality;
+    _region = user.region;
+  }
 }
 
 /// [AuthService] serving the profile and recording the updates.
