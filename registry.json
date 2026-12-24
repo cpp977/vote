@@ -1084,8 +1084,8 @@
           "promoted_at": "2026-12-24T05:39:08.698849Z"
         },
         "alpha": {
-          "status": "pending",
-          "promoted_at": null
+          "status": "active",
+          "promoted_at": "2026-12-24T20:36:41.726391Z"
         }
       },
       "history": [
@@ -1106,6 +1106,15 @@
           "timestamp": "2026-12-24T20:36:35.702796Z",
           "details": null,
           "merge_commit": null
+        },
+        {
+          "action": "promoted",
+          "track": null,
+          "from_track": "internal",
+          "to_track": "alpha",
+          "timestamp": "2026-12-24T20:36:41.726415Z",
+          "details": null,
+          "merge_commit": "79000f2ada26a408f8f3863342df041a89bc0775"
         }
       ]
     }
