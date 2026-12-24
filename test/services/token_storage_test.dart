@@ -1,17 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_secure_storage/test/test_flutter_secure_storage_platform.dart';
+// Test-only access to the secure storage platform interface.
+// ignore: depend_on_referenced_packages
+import 'package:flutter_secure_storage_platform_interface/flutter_secure_storage_platform_interface.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-// Test-only access to the in-memory store backing SharedPreferences.
-// ignore: depend_on_referenced_packages
-import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
-
 import 'package:vote/models/auth_models.dart';
 import 'package:vote/services/token_storage.dart';
 
-class _GatedTokenPairStore extends InMemorySharedPreferencesStore {
-  _GatedTokenPairStore() : super.empty();
+class _GatedSecureStoragePlatform extends TestFlutterSecureStoragePlatform {
+  _GatedSecureStoragePlatform(super.data);
 
   Completer<void>? _pairWriteStarted;
   Completer<void>? _pairWriteGate;
@@ -22,17 +23,30 @@ class _GatedTokenPairStore extends InMemorySharedPreferencesStore {
   }
 
   @override
-  Future<bool> setValue(String valueType, String key, Object value) async {
-    final result = await super.setValue(valueType, key, value);
+  Future<void> write({
+    required String key,
+    required String value,
+    required Map<String, String> options,
+  }) async {
+    await super.write(key: key, value: value, options: options);
     final started = _pairWriteStarted;
     final gate = _pairWriteGate;
-    if (key == 'flutter.token_pair' && started != null && gate != null) {
+    if (key == 'token_pair' && started != null && gate != null) {
       _pairWriteStarted = null;
       _pairWriteGate = null;
       started.complete();
       await gate.future;
     }
-    return result;
+  }
+}
+
+class _ThrowingDeleteAllSecureStoragePlatform
+    extends TestFlutterSecureStoragePlatform {
+  _ThrowingDeleteAllSecureStoragePlatform(super.data);
+
+  @override
+  Future<void> deleteAll({required Map<String, String> options}) async {
+    throw Exception('secure store unavailable');
   }
 }
 
@@ -41,9 +55,12 @@ void main() {
 
   group('TokenStorage', () {
     late TokenStorage tokenStorage;
+    late Map<String, String> secureValues;
 
     setUp(() {
       SharedPreferences.setMockInitialValues(<String, Object>{});
+      secureValues = <String, String>{};
+      FlutterSecureStorage.setMockInitialValues(secureValues);
       tokenStorage = TokenStorage();
     });
 
@@ -160,13 +177,11 @@ void main() {
 
     group('setRole / getRole', () {
       test('stores and retrieves every exact backend role', () async {
-        final prefs = await SharedPreferences.getInstance();
-
         for (final role in UserRole.values) {
           await tokenStorage.setRole(role);
 
           expect(await tokenStorage.getRole(), role);
-          expect(prefs.getString('role'), role.wireName);
+          expect(secureValues['role'], role.wireName);
         }
       });
 
@@ -181,6 +196,7 @@ void main() {
           await prefs.setString('role', 'administrator');
 
           expect(await tokenStorage.getRole(), isNull);
+          expect(secureValues.containsKey('role'), isFalse);
           expect(prefs.containsKey('role'), isFalse);
         },
       );
@@ -253,15 +269,20 @@ void main() {
       });
 
       test('readers see one whole generation between rotation writes', () async {
-        final store = _GatedTokenPairStore();
-        SharedPreferencesStorePlatform.instance = store;
+        final values = <String, String>{};
+        FlutterSecureStoragePlatform.instance = _GatedSecureStoragePlatform(
+          values,
+        );
+        tokenStorage = TokenStorage();
         await tokenStorage.setTokenPair(
           const AuthResponse(
             accessToken: 'old-access',
             refreshToken: 'old-refresh',
           ),
         );
-        final prefs = await SharedPreferences.getInstance();
+        final store =
+            FlutterSecureStoragePlatform.instance
+                as _GatedSecureStoragePlatform;
         final pairWriteStarted = Completer<void>();
         final pairWriteGate = Completer<void>();
         store.gateNextPairWrite(pairWriteStarted, pairWriteGate);
@@ -275,11 +296,11 @@ void main() {
         try {
           await pairWriteStarted.future.timeout(const Duration(seconds: 5));
 
-          // The pair JSON is already new while both legacy copies are old.
+          // The pair JSON is already new while both individual copies are old.
           // This is the intermediate state in which mixed reads used to occur.
-          expect(prefs.getString('access_token'), 'old-access');
-          expect(prefs.getString('refresh_token'), 'old-refresh');
-          expect(jsonDecode(prefs.getString('token_pair')!), <String, dynamic>{
+          expect(values['access_token'], 'old-access');
+          expect(values['refresh_token'], 'old-refresh');
+          expect(jsonDecode(values['token_pair']!), <String, dynamic>{
             'access_token': 'new-access',
             'refresh_token': 'new-refresh',
           });
@@ -290,8 +311,8 @@ void main() {
           await rotation;
         }
 
-        expect(prefs.getString('access_token'), 'new-access');
-        expect(prefs.getString('refresh_token'), 'new-refresh');
+        expect(values['access_token'], 'new-access');
+        expect(values['refresh_token'], 'new-refresh');
         expect(await tokenStorage.getAccessToken(), 'new-access');
         expect(await tokenStorage.getRefreshToken(), 'new-refresh');
       });
@@ -311,12 +332,15 @@ void main() {
         await tokenStorage.setRefreshToken('updated-refresh');
         expect(await tokenStorage.getAccessToken(), 'updated-access');
         expect(await tokenStorage.getRefreshToken(), 'updated-refresh');
-        expect(prefs.getString('access_token'), 'updated-access');
-        expect(prefs.getString('refresh_token'), 'updated-refresh');
-        expect(jsonDecode(prefs.getString('token_pair')!), <String, dynamic>{
+        expect(secureValues['access_token'], 'updated-access');
+        expect(secureValues['refresh_token'], 'updated-refresh');
+        expect(jsonDecode(secureValues['token_pair']!), <String, dynamic>{
           'access_token': 'updated-access',
           'refresh_token': 'updated-refresh',
         });
+        // Migration removed the legacy plaintext copies.
+        expect(prefs.containsKey('access_token'), isFalse);
+        expect(prefs.containsKey('refresh_token'), isFalse);
       });
     });
 
@@ -399,22 +423,39 @@ void main() {
         expect(await tokenStorage.getRegion(), isNull);
         expect(await tokenStorage.getRole(), isNull);
         expect(await tokenStorage.getIsActive(), isNull);
+        expect(secureValues.isEmpty, isTrue);
         expect(prefs.containsKey('is_admin'), isFalse);
         expect(await tokenStorage.getCategories(), isEmpty);
       });
 
-      test('removes the pair snapshot and its legacy copies', () async {
-        await tokenStorage.setTokenPair(
-          const AuthResponse(accessToken: 'access', refreshToken: 'refresh'),
-        );
+      test('completes when the secure store deleteAll fails', () async {
+        FlutterSecureStoragePlatform.instance =
+            _ThrowingDeleteAllSecureStoragePlatform(<String, String>{});
+        tokenStorage = TokenStorage();
         final prefs = await SharedPreferences.getInstance();
-        expect(prefs.containsKey('token_pair'), isTrue);
+        await prefs.setString('access_token', 'access');
+        await prefs.setString('refresh_token', 'refresh');
+        await prefs.setString(
+          'categories',
+          jsonEncode(<String, String>{'1': 'Test'}),
+        );
 
         await tokenStorage.clearAll();
 
-        expect(prefs.containsKey('token_pair'), isFalse);
         expect(prefs.containsKey('access_token'), isFalse);
         expect(prefs.containsKey('refresh_token'), isFalse);
+        expect(prefs.containsKey('categories'), isFalse);
+      });
+
+      test('clears the pair snapshot and individual keys', () async {
+        await tokenStorage.setTokenPair(
+          const AuthResponse(accessToken: 'access', refreshToken: 'refresh'),
+        );
+        expect(secureValues.containsKey('token_pair'), isTrue);
+
+        await tokenStorage.clearAll();
+
+        expect(secureValues.isEmpty, isTrue);
         expect(await tokenStorage.getAccessToken(), isNull);
         expect(await tokenStorage.getRefreshToken(), isNull);
       });
@@ -446,6 +487,66 @@ void main() {
       });
     });
 
+    group('legacy migration', () {
+      test('migrates tokens from SharedPreferences on first read', () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('access_token', 'legacy-access');
+        await prefs.setString('refresh_token', 'legacy-refresh');
+
+        expect(await tokenStorage.getAccessToken(), 'legacy-access');
+        expect(secureValues['access_token'], 'legacy-access');
+        expect(secureValues['refresh_token'], 'legacy-refresh');
+        expect(prefs.containsKey('access_token'), isFalse);
+        expect(prefs.containsKey('refresh_token'), isFalse);
+      });
+
+      test('migrates a legacy token pair snapshot', () async {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          'token_pair',
+          jsonEncode(<String, String>{
+            'access_token': 'paired-access',
+            'refresh_token': 'paired-refresh',
+          }),
+        );
+
+        expect(await tokenStorage.getAccessToken(), 'paired-access');
+        expect(await tokenStorage.getRefreshToken(), 'paired-refresh');
+        expect(prefs.containsKey('token_pair'), isFalse);
+      });
+
+      test(
+        'migrates typed values (int, bool) from SharedPreferences',
+        () async {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setInt('birth_year', 1990);
+          await prefs.setBool('is_active', true);
+
+          expect(await tokenStorage.getBirthYear(), 1990);
+          expect(await tokenStorage.getIsActive(), isTrue);
+          expect(secureValues['birth_year'], '1990');
+          expect(secureValues['is_active'], 'true');
+          expect(prefs.containsKey('birth_year'), isFalse);
+          expect(prefs.containsKey('is_active'), isFalse);
+        },
+      );
+
+      test(
+        'prefers secure values over legacy SharedPreferences copies',
+        () async {
+          await tokenStorage.setUsername('secure-user');
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('username', 'legacy-user');
+
+          // A new instance (app restart) migrates again; secure values win and
+          // the plaintext copy is removed.
+          final restarted = TokenStorage();
+          expect(await restarted.getUsername(), 'secure-user');
+          expect(prefs.containsKey('username'), isFalse);
+        },
+      );
+    });
+
     group('persistence across instances', () {
       test('data persists across TokenStorage instances', () async {
         await tokenStorage.setAccessToken('persistent-token');
@@ -454,7 +555,7 @@ void main() {
         await tokenStorage.setIsActive(false);
         await tokenStorage.setCategories({42: 'Answer'});
 
-        // Create a new instance
+        // A new instance shares the same secure store, as after an app restart.
         final newStorage = TokenStorage();
 
         expect(await newStorage.getAccessToken(), 'persistent-token');
