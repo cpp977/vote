@@ -40,6 +40,16 @@ class _GatedSecureStoragePlatform extends TestFlutterSecureStoragePlatform {
   }
 }
 
+class _ThrowingDeleteAllSecureStoragePlatform
+    extends TestFlutterSecureStoragePlatform {
+  _ThrowingDeleteAllSecureStoragePlatform(super.data);
+
+  @override
+  Future<void> deleteAll({required Map<String, String> options}) async {
+    throw Exception('secure store unavailable');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -416,6 +426,25 @@ void main() {
         expect(secureValues.isEmpty, isTrue);
         expect(prefs.containsKey('is_admin'), isFalse);
         expect(await tokenStorage.getCategories(), isEmpty);
+      });
+
+      test('completes when the secure store deleteAll fails', () async {
+        FlutterSecureStoragePlatform.instance =
+            _ThrowingDeleteAllSecureStoragePlatform(<String, String>{});
+        tokenStorage = TokenStorage();
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('access_token', 'access');
+        await prefs.setString('refresh_token', 'refresh');
+        await prefs.setString(
+          'categories',
+          jsonEncode(<String, String>{'1': 'Test'}),
+        );
+
+        await tokenStorage.clearAll();
+
+        expect(prefs.containsKey('access_token'), isFalse);
+        expect(prefs.containsKey('refresh_token'), isFalse);
+        expect(prefs.containsKey('categories'), isFalse);
       });
 
       test('clears the pair snapshot and individual keys', () async {

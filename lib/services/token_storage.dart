@@ -324,7 +324,12 @@ class TokenStorage {
   /// SharedPreferences.
   Future<void> clearAll() async {
     await _ensureMigrated();
-    await _secure.deleteAll();
+    try {
+      await _secure.deleteAll();
+    } catch (_) {
+      // A secure store failure must not prevent the local logout: the
+      // SharedPreferences copies are still removed below.
+    }
     final prefs = await SharedPreferences.getInstance();
     for (final key in _secureKeys) {
       await prefs.remove(key);
