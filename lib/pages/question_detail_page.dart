@@ -733,11 +733,12 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
                     ],
                   ),
                   const SizedBox(height: 16),
-                  Text(
-                    widget.question.text,
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      height: 1.4,
+                  Hero(
+                    tag: 'question_text_${widget.question.id}',
+                    child: Text(
+                      widget.question.text,
+                      style: Theme.of(context).textTheme.headlineSmall
+                          ?.copyWith(fontWeight: FontWeight.w600, height: 1.4),
                     ),
                   ),
                 ],
