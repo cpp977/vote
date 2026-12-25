@@ -26,6 +26,11 @@ void main() {
       expect(find.byIcon(Icons.arrow_forward_ios), findsOneWidget);
       expect(find.byIcon(Icons.check_circle), findsNothing);
 
+      final Hero hero = tester.widget<Hero>(
+        find.descendant(of: find.byType(Card), matching: find.byType(Hero)),
+      );
+      expect(hero.tag, 'question_text_${question.id}');
+
       final BuildContext context = tester.element(find.byType(Card));
       final Card card = tester.widget<Card>(find.byType(Card));
       final RoundedRectangleBorder shape =
@@ -56,6 +61,11 @@ void main() {
       expect(find.byIcon(Icons.check_circle), findsOneWidget);
       expect(find.byIcon(Icons.chevron_right), findsOneWidget);
       expect(find.byIcon(Icons.help_outline), findsNothing);
+
+      final Hero hero = tester.widget<Hero>(
+        find.descendant(of: find.byType(Card), matching: find.byType(Hero)),
+      );
+      expect(hero.tag, 'question_text_${question.id}');
 
       final Text questionText = tester.widget<Text>(find.text(longText));
       expect(questionText.maxLines, 2);
