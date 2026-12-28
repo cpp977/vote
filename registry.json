@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_name": "com.dev.vote",
-  "last_allocated_version_code": 49,
+  "last_allocated_version_code": 50,
   "builds": {
     "20": {
       "version_name": "1.0.0",
@@ -1181,6 +1181,28 @@
           "merge_commit": null
         }
       ]
+    },
+    "50": {
+      "version_name": "1.0.0",
+      "version_code": 50,
+      "source": {
+        "branch": "vibe/hero-animations-27f2ce",
+        "commit": "ddc1b61cc36869ecc81e5f7f4d910dcd2eb39fa6"
+      },
+      "created_at": "2026-12-28T21:30:50.474826Z",
+      "build": {
+        "status": "reserved",
+        "workflow_run_id": null,
+        "artifact_name": null,
+        "sha256": null
+      },
+      "tracks": {
+        "internal": {
+          "status": "pending",
+          "promoted_at": null
+        }
+      },
+      "history": []
     }
   }
 }
