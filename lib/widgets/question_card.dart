@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/question.dart';
 import '../l10n/app_localizations.dart';
+import 'question_text_hero.dart';
 
 class QuestionCard extends StatelessWidget {
   final Question question;
@@ -92,6 +93,7 @@ class _UnansweredCard extends StatelessWidget {
                             const SizedBox(height: 8),
                             Hero(
                               tag: 'question_text_${question.id}',
+                              flightShuttleBuilder: questionTextFlight,
                               child: Text(
                                 question.text,
                                 style: textTheme.titleMedium?.copyWith(
@@ -178,6 +180,7 @@ class _AnsweredCard extends StatelessWidget {
                   children: [
                     Hero(
                       tag: 'question_text_${question.id}',
+                      flightShuttleBuilder: questionTextFlight,
                       child: Text(
                         question.text,
                         maxLines: 2,
