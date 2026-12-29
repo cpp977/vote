@@ -89,4 +89,42 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('shows items added after the first frame immediately', (
+    tester,
+  ) async {
+    Widget buildList(int count) {
+      return buildApp(
+        child: StaggeredEntranceScope(
+          child: ListView(
+            children: [
+              for (int i = 0; i < count; i++)
+                StaggeredEntrance(child: Text('Item $i')),
+            ],
+          ),
+        ),
+      );
+    }
+
+    double opacityOfItem(int index) {
+      return tester
+          .widget<FadeTransition>(
+            find.descendant(
+              of: find.widgetWithText(StaggeredEntrance, 'Item $index'),
+              matching: find.byType(FadeTransition),
+            ),
+          )
+          .opacity
+          .value;
+    }
+
+    await tester.pumpWidget(buildList(1));
+    expect(opacityOfItem(0), lessThan(1));
+
+    await tester.pumpWidget(buildList(2));
+    expect(opacityOfItem(1), 1);
+
+    await tester.pumpAndSettle();
+    expect(opacityOfItem(0), 1);
+  });
 }

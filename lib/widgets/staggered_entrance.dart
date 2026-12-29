@@ -2,11 +2,54 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
+/// Limits [StaggeredEntrance] animations to the descendants built in the first
+/// frame of this scope.
+///
+/// Wrap a list with it so that items created later, by paging or by scrolling,
+/// appear immediately. A newly created scope animates again.
+class StaggeredEntranceScope extends StatefulWidget {
+  const StaggeredEntranceScope({super.key, required this.child});
+
+  /// The subtree containing the entrances.
+  final Widget child;
+
+  @override
+  State<StaggeredEntranceScope> createState() => _StaggeredEntranceScopeState();
+}
+
+class _StaggeredEntranceScopeState extends State<StaggeredEntranceScope> {
+  bool _animate = true;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() => _animate = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _EntrancePolicy(animate: _animate, child: widget.child);
+  }
+}
+
+class _EntrancePolicy extends InheritedWidget {
+  const _EntrancePolicy({required this.animate, required super.child});
+
+  final bool animate;
+
+  // Entrances read the policy only once, when they are created.
+  @override
+  bool updateShouldNotify(_EntrancePolicy oldWidget) => false;
+}
+
 /// Fades and slides its [child] in once, starting after [delay].
 ///
 /// Used to stagger the entrance of list items. When the platform reduce
-/// motion setting is enabled ([MediaQuery.disableAnimationsOf]), the child
-/// is shown immediately without any animation.
+/// motion setting is enabled ([MediaQuery.disableAnimationsOf]), or the item
+/// is built after the first frame of an enclosing [StaggeredEntranceScope],
+/// the child is shown immediately without any animation.
 class StaggeredEntrance extends StatefulWidget {
   const StaggeredEntrance({
     super.key,
@@ -55,7 +98,10 @@ class _StaggeredEntranceState extends State<StaggeredEntrance>
     super.didChangeDependencies();
     if (_scheduled) return;
     _scheduled = true;
-    if (MediaQuery.disableAnimationsOf(context)) {
+    final bool animate =
+        context.getInheritedWidgetOfExactType<_EntrancePolicy>()?.animate ??
+        true;
+    if (!animate || MediaQuery.disableAnimationsOf(context)) {
       _controller.value = 1;
       return;
     }
