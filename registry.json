@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_name": "com.dev.vote",
-  "last_allocated_version_code": 55,
+  "last_allocated_version_code": 56,
   "builds": {
     "20": {
       "version_name": "1.0.0",
@@ -1372,6 +1372,28 @@
         "commit": "1eb7fc187dfa7fb7ed0ba8e2b411867514e4d712"
       },
       "created_at": "2026-12-29T21:04:43.090172Z",
+      "build": {
+        "status": "reserved",
+        "workflow_run_id": null,
+        "artifact_name": null,
+        "sha256": null
+      },
+      "tracks": {
+        "internal": {
+          "status": "pending",
+          "promoted_at": null
+        }
+      },
+      "history": []
+    },
+    "56": {
+      "version_name": "1.0.0",
+      "version_code": 56,
+      "source": {
+        "branch": "ci/alpha-promotion-monitoring",
+        "commit": "f4dfe4fd44d98adb9bcfef12cac29d6debfe4418"
+      },
+      "created_at": "2026-12-29T21:06:38.311425Z",
       "build": {
         "status": "reserved",
         "workflow_run_id": null,
