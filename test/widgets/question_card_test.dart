@@ -81,6 +81,50 @@ void main() {
 
       expect(taps, <Question>[question]);
     });
+
+    testWidgets('keeps the hero flight enabled by default', (tester) async {
+      final Question question = _question(text: 'Question?', answered: false);
+      await _pumpCard(tester, question, onTap: () {});
+
+      final HeroMode heroMode = tester.widget<HeroMode>(find.byType(HeroMode));
+      expect(heroMode.enabled, isTrue);
+    });
+
+    testWidgets(
+      'disables the hero flight of an unanswered card when animations are disabled',
+      (tester) async {
+        final Question question = _question(text: 'Question?', answered: false);
+        await _pumpCard(
+          tester,
+          question,
+          onTap: () {},
+          disableAnimations: true,
+        );
+
+        final HeroMode heroMode = tester.widget<HeroMode>(
+          find.byType(HeroMode),
+        );
+        expect(heroMode.enabled, isFalse);
+      },
+    );
+
+    testWidgets(
+      'disables the hero flight of an answered card when animations are disabled',
+      (tester) async {
+        final Question question = _question(text: 'Question?', answered: true);
+        await _pumpCard(
+          tester,
+          question,
+          onTap: () {},
+          disableAnimations: true,
+        );
+
+        final HeroMode heroMode = tester.widget<HeroMode>(
+          find.byType(HeroMode),
+        );
+        expect(heroMode.enabled, isFalse);
+      },
+    );
   });
 }
 
@@ -88,17 +132,21 @@ Future<void> _pumpCard(
   WidgetTester tester,
   Question question, {
   required VoidCallback onTap,
+  bool disableAnimations = false,
 }) {
   return tester.pumpWidget(
     MaterialApp(
       locale: const Locale('en'),
       localizationsDelegates: AppLocalizations.localizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: Scaffold(
-        body: Center(
-          child: SizedBox(
-            width: 600,
-            child: QuestionCard(question: question, onTap: onTap),
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: disableAnimations),
+        child: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 600,
+              child: QuestionCard(question: question, onTap: onTap),
+            ),
           ),
         ),
       ),
