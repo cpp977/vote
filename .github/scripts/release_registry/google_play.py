@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
+from datetime import UTC, datetime
 from typing import Any
 
 from google.oauth2 import service_account
@@ -301,6 +303,26 @@ def promote(
     }
 
 
+def _poll_release_state(
+    service,
+    package_name: str,
+    track: str,
+    version_code: int,
+) -> dict[str, Any]:
+    """Get the release state and log it, so each poll is traceable."""
+
+    state = get_release_state(service, package_name, track, version_code)
+    timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    # stderr keeps stdout reserved for the final JSON result.
+    print(
+        f"{timestamp} version={version_code} track={track} "
+        f"release={state['release_name']!r} state={state['lifecycle_state']}",
+        file=sys.stderr,
+        flush=True,
+    )
+    return state
+
+
 def monitor_promotion(
     service,
     package_name: str,
@@ -308,8 +330,13 @@ def monitor_promotion(
     version_code: int,
     timeout_seconds: int = 21600,
     poll_interval_seconds: int = 120,
+    review_grace_seconds: int = 600,
 ) -> dict[str, Any]:
     """Wait for a release to reach a terminal or manual-action state.
+
+    Shortly after a commit, Google Play can still report
+    NOT_SENT_FOR_REVIEW. That state only counts as requiring manual action
+    once review_grace_seconds have passed since monitoring started.
 
     Results:
       published              - release is published
@@ -324,10 +351,12 @@ def monitor_promotion(
     if poll_interval_seconds < 1:
         raise ValueError("poll_interval_seconds must be at least 1")
 
-    deadline = time.monotonic() + timeout_seconds
+    started = time.monotonic()
+    deadline = started + timeout_seconds
+    grace_deadline = started + review_grace_seconds
 
     while True:
-        state = get_release_state(
+        state = _poll_release_state(
             service,
             package_name,
             track,
@@ -349,7 +378,7 @@ def monitor_promotion(
 
             time.sleep(min(poll_interval_seconds, remaining))
 
-            confirmation = get_release_state(
+            confirmation = _poll_release_state(
                 service,
                 package_name,
                 track,
@@ -371,7 +400,12 @@ def monitor_promotion(
                 "result": "rejected",
             }
 
-        if lifecycle in MANUAL_ACTION_STATES:
+        awaiting_submission = (
+            lifecycle == NOT_SENT_FOR_REVIEW
+            and time.monotonic() < grace_deadline
+        )
+
+        if lifecycle in MANUAL_ACTION_STATES and not awaiting_submission:
             return {
                 **state,
                 "result": "manual_action_required",
