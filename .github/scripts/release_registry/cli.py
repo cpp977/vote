@@ -114,6 +114,16 @@ def create_parser():
         help="Delay between lifecycle checks (default: 120 seconds)",
     )
 
+    monitor_parser.add_argument(
+        "--review-grace-seconds",
+        type=int,
+        default=600,
+        help=(
+            "How long NOT_SENT_FOR_REVIEW is tolerated before manual action "
+            "is reported (default: 10 minutes)"
+        ),
+    )
+
     state_parser = subparsers.add_parser(
         "get-release-state",
         help="Get the Google Play lifecycle state of a version",
@@ -222,6 +232,7 @@ def run_google_play_command(args):
             version_code=args.version_code,
             timeout_seconds=args.timeout_seconds,
             poll_interval_seconds=args.poll_interval_seconds,
+            review_grace_seconds=args.review_grace_seconds,
         )
 
     elif args.command == "get-release-state":
@@ -238,6 +249,10 @@ def run_google_play_command(args):
         )
 
     print_result(result)
+
+    # Fail the workflow step so that only real publications are recorded.
+    if args.command == "monitor-promotion" and result["result"] != "published":
+        raise SystemExit(1)
 
 
 def main():
