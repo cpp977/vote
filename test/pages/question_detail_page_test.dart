@@ -111,6 +111,9 @@ void main() {
         await _pumpDetail(tester, backend, role: UserRole.user);
         await _openDetail(tester);
 
+        final Hero hero = tester.widget<Hero>(find.byType(Hero).first);
+        expect(hero.tag, 'question_text_7');
+
         expect(
           find.text('No answers available for this question.'),
           findsOneWidget,
