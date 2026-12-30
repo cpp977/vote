@@ -124,6 +124,13 @@ def create_parser():
         ),
     )
 
+    monitor_parser.add_argument(
+        "--confirmation-delay-seconds",
+        type=int,
+        default=60,
+        help="Delay before PUBLISHED is checked again (default: 60 seconds)",
+    )
+
     state_parser = subparsers.add_parser(
         "get-release-state",
         help="Get the Google Play lifecycle state of a version",
@@ -233,6 +240,7 @@ def run_google_play_command(args):
             timeout_seconds=args.timeout_seconds,
             poll_interval_seconds=args.poll_interval_seconds,
             review_grace_seconds=args.review_grace_seconds,
+            confirmation_delay_seconds=args.confirmation_delay_seconds,
         )
 
     elif args.command == "get-release-state":

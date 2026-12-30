@@ -84,6 +84,13 @@ class MonitorPromotionTest(unittest.TestCase):
         self.assertEqual(result["result"], "timeout")
         self.assertEqual(elapsed, 3600)
 
+    def test_confirmation_does_not_wait_for_the_poll_interval(self):
+        result, elapsed, _ = self.monitor(
+            google_play.PUBLISHED, poll_interval_seconds=600
+        )
+        self.assertEqual(result["result"], "published")
+        self.assertEqual(elapsed, 60)
+
     def test_retries_after_quota_errors(self):
         result, elapsed, log = self.monitor(
             QUOTA_ERROR,
