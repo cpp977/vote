@@ -359,12 +359,16 @@ def monitor_promotion(
     timeout_seconds: int = 21600,
     poll_interval_seconds: int = 120,
     review_grace_seconds: int = 600,
+    confirmation_delay_seconds: int = 60,
 ) -> dict[str, Any]:
     """Wait for a release to reach a terminal or manual-action state.
 
     Shortly after a commit, Google Play can still report
     NOT_SENT_FOR_REVIEW. That state only counts as requiring manual action
     once review_grace_seconds have passed since monitoring started.
+
+    A PUBLISHED state is checked a second time after
+    confirmation_delay_seconds, independently of the poll interval.
 
     Quota errors do not end monitoring; the request is repeated after the
     poll interval until the timeout expires.
@@ -417,7 +421,7 @@ def monitor_promotion(
                         "result": "timeout",
                     }
 
-                time.sleep(min(poll_interval_seconds, remaining))
+                time.sleep(min(confirmation_delay_seconds, remaining))
 
                 confirmation = _poll_release_state(
                     service,
