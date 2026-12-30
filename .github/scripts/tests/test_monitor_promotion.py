@@ -4,6 +4,9 @@ import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
+import httplib2
+from googleapiclient.errors import HttpError
+
 from release_registry import cli, google_play
 
 
@@ -18,6 +21,14 @@ class FakeClock:
         self.now += seconds
 
 
+def http_error(status, message):
+    content = f'{{"error": {{"message": "{message}"}}}}'.encode()
+    return HttpError(httplib2.Response({"status": status}), content)
+
+
+QUOTA_ERROR = http_error(403, "Listing releases quota exceeded.")
+
+
 class MonitorPromotionTest(unittest.TestCase):
     def monitor(self, *states, **kwargs):
         """Run the monitor against a state sequence; the last one repeats."""
@@ -25,6 +36,8 @@ class MonitorPromotionTest(unittest.TestCase):
 
         def next_state(*_):
             lifecycle = remaining.pop(0) if len(remaining) > 1 else remaining[0]
+            if isinstance(lifecycle, HttpError):
+                raise lifecycle
             return {"release_name": "Build 51", "lifecycle_state": lifecycle}
 
         clock = FakeClock()
@@ -70,6 +83,33 @@ class MonitorPromotionTest(unittest.TestCase):
         result, elapsed, _ = self.monitor(google_play.IN_REVIEW)
         self.assertEqual(result["result"], "timeout")
         self.assertEqual(elapsed, 3600)
+
+    def test_retries_after_quota_errors(self):
+        result, elapsed, log = self.monitor(
+            QUOTA_ERROR,
+            http_error(429, "Too many requests"),
+            google_play.PUBLISHED,
+        )
+        self.assertEqual(result["result"], "published")
+        self.assertEqual(elapsed, 180)
+        self.assertIn("quota exceeded, will retry", log)
+
+    def test_quota_error_during_confirmation_waits_before_retrying(self):
+        result, elapsed, _ = self.monitor(
+            google_play.PUBLISHED, QUOTA_ERROR, google_play.PUBLISHED
+        )
+        self.assertEqual(result["result"], "published")
+        self.assertEqual(elapsed, 180)
+
+    def test_times_out_if_the_quota_stays_exhausted(self):
+        result, elapsed, _ = self.monitor(QUOTA_ERROR)
+        self.assertEqual(result["result"], "timeout")
+        self.assertEqual(result["lifecycle_state"], "UNKNOWN")
+        self.assertEqual(elapsed, 3600)
+
+    def test_other_errors_are_not_retried(self):
+        with self.assertRaises(HttpError):
+            self.monitor(http_error(403, "The caller does not have permission"))
 
 
 class MonitorExitCodeTest(unittest.TestCase):
