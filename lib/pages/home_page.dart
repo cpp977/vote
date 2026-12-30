@@ -15,6 +15,7 @@ import '../utils/error_handler.dart';
 import '../widgets/app_drawer.dart';
 import '../widgets/category_section.dart';
 import '../widgets/configuration_menu.dart';
+import '../widgets/staggered_entrance.dart';
 import '../widgets/submit_question_button.dart';
 import '../widgets/user_menu_button.dart';
 import 'question_detail_page.dart';
@@ -593,120 +594,130 @@ class _MyHomePageState extends State<MyHomePage> {
                 ],
               ),
             )
-          : ListView(
-              controller: _scrollController,
-              // Bottom padding keeps the last question clear of the
-              // floating action button.
-              padding: const EdgeInsets.only(
-                left: 16,
-                right: 16,
-                top: 16,
-                bottom: 96,
-              ),
-              children: [
-                // Search field at the top
-                buildSearchField(),
-                const SizedBox(height: 16),
-                // Display search query indicator when searching
-                if (_searchQuery.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.search,
-                          color: Theme.of(context).colorScheme.primary,
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            (_searchQuery.length > 2)
-                                ? 'Search results for "$_searchQuery"'
-                                : 'Type at least three characters',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: Theme.of(context).colorScheme.primary,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: _clearSearch,
-                          child: Text(l10n.clear),
-                        ),
-                      ],
-                    ),
-                  ),
-                // Active category filter chips
-                if (_selectedCategoryIds.isNotEmpty || _showUnansweredOnly)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      children: [
-                        if (_showUnansweredOnly)
-                          Chip(
-                            label: Text(l10n.unansweredOnly),
-                            onDeleted: () {
-                              setState(() => _showUnansweredOnly = false);
-                              _fetchQuestions();
-                            },
-                          ),
-                        ..._selectedCategoryIds.map((id) {
-                          final name =
-                              authController.categories[id] ??
-                              l10n.categoryFallback(id);
-                          return Chip(
-                            label: Text(name),
-                            onDeleted: () {
-                              setState(() => _selectedCategoryIds.remove(id));
-                              _fetchQuestions();
-                            },
-                          );
-                        }),
-                      ],
-                    ),
-                  ),
-                // Categories
-                ...groupedQuestions.entries.map(
-                  (entry) => CategorySection(
-                    categoryName: entry.key,
-                    questions: entry.value,
-                    onQuestionTap: _navigateToDetails,
-                  ),
+          : StaggeredEntranceScope(
+              child: ListView(
+                controller: _scrollController,
+                // Bottom padding keeps the last question clear of the
+                // floating action button.
+                padding: const EdgeInsets.only(
+                  left: 16,
+                  right: 16,
+                  top: 16,
+                  bottom: 96,
                 ),
-                // Infinite-scroll footer.
-                if (_isLoadingMore)
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 24),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (!_hasMore && _questions.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(
-                      child: Text(
-                        l10n.allQuestionsLoaded,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+                children: [
+                  // Search field at the top
+                  buildSearchField(),
+                  const SizedBox(height: 16),
+                  // Display search query indicator when searching
+                  if (_searchQuery.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.search,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              (_searchQuery.length > 2)
+                                  ? 'Search results for "$_searchQuery"'
+                                  : 'Type at least three characters',
+                              style: Theme.of(context).textTheme.bodyMedium
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: _clearSearch,
+                            child: Text(l10n.clear),
+                          ),
+                        ],
                       ),
                     ),
-                  )
-                else if (_questions.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 24),
-                    child: Center(
-                      child: Text(
-                        l10n.noQuestionsFound,
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
-                        ),
+                  // Active category filter chips
+                  if (_selectedCategoryIds.isNotEmpty || _showUnansweredOnly)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 4,
+                        children: [
+                          if (_showUnansweredOnly)
+                            Chip(
+                              label: Text(l10n.unansweredOnly),
+                              onDeleted: () {
+                                setState(() => _showUnansweredOnly = false);
+                                _fetchQuestions();
+                              },
+                            ),
+                          ..._selectedCategoryIds.map((id) {
+                            final name =
+                                authController.categories[id] ??
+                                l10n.categoryFallback(id);
+                            return Chip(
+                              label: Text(name),
+                              onDeleted: () {
+                                setState(() => _selectedCategoryIds.remove(id));
+                                _fetchQuestions();
+                              },
+                            );
+                          }),
+                        ],
                       ),
+                    ),
+                  // Categories
+                  ...groupedQuestions.entries.map(
+                    (entry) => CategorySection(
+                      categoryName: entry.key,
+                      questions: entry.value,
+                      onQuestionTap: _navigateToDetails,
                     ),
                   ),
-              ],
+                  // Infinite-scroll footer.
+                  if (_isLoadingMore)
+                    const Padding(
+                      padding: EdgeInsets.symmetric(vertical: 24),
+                      child: Center(child: CircularProgressIndicator()),
+                    )
+                  else if (!_hasMore && _questions.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(
+                        child: Text(
+                          l10n.allQuestionsLoaded,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    )
+                  else if (_questions.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(
+                        child: Text(
+                          l10n.noQuestionsFound,
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.onSurfaceVariant,
+                              ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
       // Lets users submit a question straight from the question list instead
       // of going through the drawer -> "My Submissions" first.
