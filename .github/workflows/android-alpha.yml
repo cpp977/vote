@@ -134,7 +134,8 @@ jobs:
             --track alpha \
             --version-code "$VERSION_CODE" \
             --timeout-seconds 19800 \
-            --poll-interval-seconds 60
+            --poll-interval-seconds 600 \
+            --review-grace-seconds 1800
 
       - name: Record successful Alpha promotion
         shell: bash

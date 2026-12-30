@@ -11,6 +11,7 @@ from typing import Any
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
 
 SCOPE = "https://www.googleapis.com/auth/androidpublisher"
 
@@ -94,6 +95,17 @@ def get_release_state(
         track,
     )
 
+    return _find_release_state(releases, package_name, track, version_code)
+
+
+def _find_release_state(
+    releases: list[dict[str, Any]],
+    package_name: str,
+    track: str,
+    version_code: int,
+) -> dict[str, Any]:
+    """Find the lifecycle state of a version code in listed releases."""
+
     for release in releases:
         version_codes = {
             int(artifact["versionCode"])
@@ -150,8 +162,10 @@ def promote(
         raise ValueError("version_code must be greater than zero")
 
     # Check the current state first. This makes workflow retries safer.
-    current_state = get_release_state(
-        service,
+    # The releases are listed only once because that call has a small quota.
+    releases = _list_track_releases(service, package_name, track)
+    current_state = _find_release_state(
+        releases,
         package_name,
         track,
         version_code,
@@ -184,15 +198,9 @@ def promote(
         )
 
     # Do not start another release while the track has unfinished work.
-    existing_lifecycle_releases = _list_track_releases(
-        service,
-        package_name,
-        track,
-    )
-
     unfinished = [
         release
-        for release in existing_lifecycle_releases
+        for release in releases
         if release.get("releaseLifecycleState")
         in (
             DRAFT,
@@ -303,20 +311,40 @@ def promote(
     }
 
 
+def _is_quota_error(error: HttpError) -> bool:
+    """Whether a request was refused because a rate limit or quota is used up."""
+
+    status = error.resp.status
+    return status == 429 or (status == 403 and "quota exceeded" in str(error).lower())
+
+
 def _poll_release_state(
     service,
     package_name: str,
     track: str,
     version_code: int,
-) -> dict[str, Any]:
-    """Get the release state and log it, so each poll is traceable."""
+) -> dict[str, Any] | None:
+    """Get the release state and log it, so each poll is traceable.
 
-    state = get_release_state(service, package_name, track, version_code)
+    Returns None if the quota is exhausted, so that the caller can try again.
+    """
+
+    try:
+        state = get_release_state(service, package_name, track, version_code)
+    except HttpError as error:
+        if not _is_quota_error(error):
+            raise
+        state = None
+
     timestamp = datetime.now(UTC).isoformat(timespec="seconds")
+    outcome = (
+        "quota exceeded, will retry"
+        if state is None
+        else f"release={state['release_name']!r} state={state['lifecycle_state']}"
+    )
     # stderr keeps stdout reserved for the final JSON result.
     print(
-        f"{timestamp} version={version_code} track={track} "
-        f"release={state['release_name']!r} state={state['lifecycle_state']}",
+        f"{timestamp} version={version_code} track={track} {outcome}",
         file=sys.stderr,
         flush=True,
     )
@@ -338,6 +366,9 @@ def monitor_promotion(
     NOT_SENT_FOR_REVIEW. That state only counts as requiring manual action
     once review_grace_seconds have passed since monitoring started.
 
+    Quota errors do not end monitoring; the request is repeated after the
+    poll interval until the timeout expires.
+
     Results:
       published              - release is published
       rejected               - Google Play rejected the release
@@ -355,6 +386,14 @@ def monitor_promotion(
     deadline = started + timeout_seconds
     grace_deadline = started + review_grace_seconds
 
+    last_state = {
+        "package_name": package_name,
+        "track": track,
+        "version_code": version_code,
+        "release_name": None,
+        "lifecycle_state": "UNKNOWN",
+    }
+
     while True:
         state = _poll_release_state(
             service,
@@ -363,53 +402,54 @@ def monitor_promotion(
             version_code,
         )
 
-        lifecycle = state["lifecycle_state"]
+        if state is not None:
+            last_state = state
+            lifecycle = state["lifecycle_state"]
 
-        if lifecycle == PUBLISHED:
-            # Do not trust a single PUBLISHED response. Google Play's
-            # lifecycle state may be temporarily stale while processing.
-            remaining = deadline - time.monotonic()
+            if lifecycle == PUBLISHED:
+                # Do not trust a single PUBLISHED response. Google Play's
+                # lifecycle state may be temporarily stale while processing.
+                remaining = deadline - time.monotonic()
 
-            if remaining <= 0:
+                if remaining <= 0:
+                    return {
+                        **state,
+                        "result": "timeout",
+                    }
+
+                time.sleep(min(poll_interval_seconds, remaining))
+
+                confirmation = _poll_release_state(
+                    service,
+                    package_name,
+                    track,
+                    version_code,
+                )
+
+                if confirmation is not None:
+                    if confirmation["lifecycle_state"] == PUBLISHED:
+                        return {
+                            **confirmation,
+                            "result": "published",
+                            "confirmed": True,
+                        }
+
+                    # The state changed. Resume normal polling.
+                    continue
+
+            elif lifecycle == NOT_APPROVED:
                 return {
                     **state,
-                    "result": "timeout",
+                    "result": "rejected",
                 }
 
-            time.sleep(min(poll_interval_seconds, remaining))
-
-            confirmation = _poll_release_state(
-                service,
-                package_name,
-                track,
-                version_code,
-            )
-
-            if confirmation["lifecycle_state"] == PUBLISHED:
+            elif lifecycle in MANUAL_ACTION_STATES and not (
+                lifecycle == NOT_SENT_FOR_REVIEW and time.monotonic() < grace_deadline
+            ):
                 return {
-                    **confirmation,
-                    "result": "published",
-                    "confirmed": True,
+                    **state,
+                    "result": "manual_action_required",
                 }
-
-            # The state changed or is not yet stable. Resume normal polling.
-            continue
-        if lifecycle == NOT_APPROVED:
-            return {
-                **state,
-                "result": "rejected",
-            }
-
-        awaiting_submission = (
-            lifecycle == NOT_SENT_FOR_REVIEW
-            and time.monotonic() < grace_deadline
-        )
-
-        if lifecycle in MANUAL_ACTION_STATES and not awaiting_submission:
-            return {
-                **state,
-                "result": "manual_action_required",
-            }
 
         # NOT_FOUND can occur while the release is being processed.
         # Keep polling until it appears or the timeout is reached.
@@ -418,7 +458,7 @@ def monitor_promotion(
 
         if remaining <= 0:
             return {
-                **state,
+                **last_state,
                 "result": "timeout",
             }
 
