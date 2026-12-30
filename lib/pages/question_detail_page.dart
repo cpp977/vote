@@ -17,6 +17,7 @@ import '../services/auth_middleware.dart';
 import '../services/navigation_service.dart';
 import '../services/question_stats_service.dart';
 import '../utils/error_handler.dart';
+import '../widgets/answer_option_tile.dart';
 import '../widgets/configuration_menu.dart';
 import '../widgets/question_stats_widget.dart';
 import '../widgets/snack_bars.dart';
@@ -835,82 +836,11 @@ class _QuestionDetailsPageState extends State<QuestionDetailsPage> {
               )
             else
               ..._answers.map((answer) {
-                final isSubmitting = _submittingAnswerIds.contains(answer.id);
-                final isVoted = _votedAnswerIds.contains(answer.id);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Card(
-                    elevation: 1,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: InkWell(
-                      onTap: isSubmitting || isVoted
-                          ? null
-                          : () => _submitAnswer(answer),
-                      borderRadius: BorderRadius.circular(12),
-                      child: Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(12),
-                          color: isVoted
-                              ? colorScheme.primaryContainer.withValues(
-                                  alpha: 0.4,
-                                )
-                              : colorScheme.surface,
-                        ),
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: BoxDecoration(
-                                color: isVoted
-                                    ? colorScheme.primary
-                                    : colorScheme.secondaryContainer,
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: isSubmitting
-                                  ? SizedBox(
-                                      width: 20,
-                                      height: 20,
-                                      child: CircularProgressIndicator(
-                                        strokeWidth: 2,
-                                        color: colorScheme.onSecondaryContainer,
-                                      ),
-                                    )
-                                  : Icon(
-                                      isVoted
-                                          ? Icons.check_circle
-                                          : Icons.check_circle_outline,
-                                      color: isVoted
-                                          ? colorScheme.onPrimary
-                                          : colorScheme.onSecondaryContainer,
-                                      size: 20,
-                                    ),
-                            ),
-                            const SizedBox(width: 14),
-                            Expanded(
-                              child: Text(
-                                answer.text,
-                                style: Theme.of(context).textTheme.bodyLarge
-                                    ?.copyWith(fontWeight: FontWeight.w500),
-                              ),
-                            ),
-                            Icon(
-                              isVoted
-                                  ? Icons.how_to_vote
-                                  : Icons.how_to_vote_outlined,
-                              color: isVoted
-                                  ? colorScheme.primary
-                                  : colorScheme.onSurfaceVariant,
-                              size: 20,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+                return AnswerOptionTile(
+                  text: answer.text,
+                  isVoted: _votedAnswerIds.contains(answer.id),
+                  isSubmitting: _submittingAnswerIds.contains(answer.id),
+                  onVote: () => _submitAnswer(answer),
                 );
               }),
 
