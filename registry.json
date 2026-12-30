@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_name": "com.dev.vote",
-  "last_allocated_version_code": 58,
+  "last_allocated_version_code": 59,
   "builds": {
     "20": {
       "version_name": "1.0.0",
@@ -1535,6 +1535,28 @@
           "merge_commit": "133defc4c3b67bdf00470f356d38cba02a0d643a"
         }
       ]
+    },
+    "59": {
+      "version_name": "1.0.0",
+      "version_code": 59,
+      "source": {
+        "branch": "ci/publish-confirmation-delay",
+        "commit": "6679c714fba930ce7ecedcc3d2c4603717441422"
+      },
+      "created_at": "2026-12-30T18:14:42.426236Z",
+      "build": {
+        "status": "reserved",
+        "workflow_run_id": null,
+        "artifact_name": null,
+        "sha256": null
+      },
+      "tracks": {
+        "internal": {
+          "status": "pending",
+          "promoted_at": null
+        }
+      },
+      "history": []
     }
   }
 }
