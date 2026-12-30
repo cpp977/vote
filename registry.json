@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "package_name": "com.dev.vote",
-  "last_allocated_version_code": 59,
+  "last_allocated_version_code": 60,
   "builds": {
     "20": {
       "version_name": "1.0.0",
@@ -1589,6 +1589,28 @@
           "merge_commit": "496391043f67875a0045324bdf4862119535df14"
         }
       ]
+    },
+    "60": {
+      "version_name": "1.0.0",
+      "version_code": 60,
+      "source": {
+        "branch": "vibe/staggered-list-27f2ce",
+        "commit": "836ec3d2d8a923a101fc5e84b3b7dee173b592e4"
+      },
+      "created_at": "2026-12-30T19:25:11.018032Z",
+      "build": {
+        "status": "reserved",
+        "workflow_run_id": null,
+        "artifact_name": null,
+        "sha256": null
+      },
+      "tracks": {
+        "internal": {
+          "status": "pending",
+          "promoted_at": null
+        }
+      },
+      "history": []
     }
   }
 }
